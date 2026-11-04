@@ -1,0 +1,147 @@
+﻿#include "QTGameState.h"
+
+#include "Net/UnrealNetwork.h"
+
+void AQTGameState::GetLifetimeReplicatedProps(
+	TArray<FLifetimeProperty>& OutLifetimeProps
+) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AQTGameState, match_phase);
+	DOREPLIFETIME(AQTGameState, match_start_server_time);
+	DOREPLIFETIME(AQTGameState, match_end_server_time);
+	DOREPLIFETIME(AQTGameState, match_result);
+}
+
+
+
+void AQTGameState::auth_set_match_phase(EQTMatchPhase in_phase) 
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (match_phase == in_phase)
+	{
+		return;
+	}
+
+	match_phase = in_phase;
+	on_rep_match_phase();
+}
+
+/** 서버 전용. 시작·종료 서버 시각을 설정함 **/
+void AQTGameState::auth_set_match_times( 
+	double in_start_server_time,
+	double in_end_server_time
+)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (in_start_server_time < 0.0
+		|| in_end_server_time <= in_start_server_time)
+	{
+		return;
+	}
+
+	match_start_server_time = in_start_server_time; /**시작 시각은 0 이상이어야 함**/
+	match_end_server_time = in_end_server_time; /**종료 시각은 시작 시각보다 뒤에 있어야 함**/
+}
+
+/** 서버 전용. 확정된 매치 결과를 저장함 **/
+void AQTGameState::auth_set_match_result(const FQTMatchResult& in_result) 
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	/** 결과가 확정되면 종료 이벤트 발생 가능 여부를 확인함 **/
+	match_result = in_result; 
+	on_rep_match_result(); 
+}
+
+EQTMatchPhase AQTGameState::get_match_phase() const
+{
+	return match_phase;
+}
+
+double AQTGameState::get_remaining_time() const
+{
+	/** 시작 전·종료 후 또는 유효한 종료 시각이 없으면 남은 시간은 0이다 **/
+	if (match_phase != EQTMatchPhase::Playing
+		|| match_end_server_time < 0.0)
+	{
+		return 0.0;
+	}
+
+	return FMath::Max(
+		0.0,
+		match_end_server_time - GetServerWorldTimeSeconds()
+	);
+}
+
+double AQTGameState::get_elapsed_ratio() const
+{
+	/** 유효한 매치 시각을 받기 전에는 비율을 계산하지 않음 **/
+	if (match_start_server_time < 0.0
+		|| match_end_server_time <= match_start_server_time)
+	{
+		return 0.0;
+	}
+
+	const double duration =
+		match_end_server_time - match_start_server_time;
+	const double elapsed =
+		GetServerWorldTimeSeconds() - match_start_server_time;
+
+	return FMath::Clamp(elapsed / duration, 0.0, 1.0);
+}
+
+FQTMatchResult AQTGameState::get_match_result() const
+{
+	return match_result;
+}
+
+void AQTGameState::notify_anger_gauge_changed(
+	AQTPlayerState* in_player,
+	int32 in_gauge
+)
+{
+	on_anger_gauge_changed.Broadcast(in_player, in_gauge);
+}
+
+void AQTGameState::notify_quit_ready(AQTPlayerState* in_player)
+{
+	on_quit_ready.Broadcast(in_player);
+}
+
+void AQTGameState::on_rep_match_phase()
+{
+	on_match_phase_changed.Broadcast(match_phase);
+	try_broadcast_match_ended();
+}
+
+void AQTGameState::on_rep_match_result()
+{
+	try_broadcast_match_ended();
+}
+
+void AQTGameState::try_broadcast_match_ended()
+{
+	/** 상태와 결과는 복제 순서가 다를 수 있으므로 둘 다 확인함 **/
+	if (match_ended_notified
+		|| match_phase != EQTMatchPhase::Ended
+		|| match_result.end_reason == EQTMatchEndReason::None)
+	{
+		return;
+	}
+
+	match_ended_notified = true;
+	on_match_ended.Broadcast(match_result);
+}
