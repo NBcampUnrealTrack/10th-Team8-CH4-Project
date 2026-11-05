@@ -76,9 +76,9 @@ void AMissionActor::endCooldown()//	쿨타임 종료 함수
 	UE_LOG(LogTemp, Log, TEXT("쿨타임 종료!"));
 }
 
-void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& outLifetimeProps) const
+void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
-	Super::GetLifetimeReplicatedProps(outLifetimeProps);
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	//복제할 변수 등록
 	DOREPLIFETIME(AMissionActor, isMissionStarted);
