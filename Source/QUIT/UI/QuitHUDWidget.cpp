@@ -3,6 +3,7 @@
 #include "UI/QuitTimerWidget.h"
 #include "UI/QuitFloorWidget.h"
 #include "UI/QuitLetterAlertWidget.h"
+#include "UI/QuitAngerGaugeWidget.h"
 
 // 아래 함수들은 모두 같은 방식이다.
 // 실제 표시는 각 칸 위젯이 하고, HUD는 받은 값을 넘겨주기만 한다.
@@ -52,5 +53,13 @@ void UQuitHUDWidget::HideLetterAlert()
 	if (LetterAlertWidget)
 	{
 		LetterAlertWidget->HideWidget();
+	}
+}
+
+void UQuitHUDWidget::SetAnger(int32 NewAnger)
+{
+	if (AngerWidget)
+	{
+		AngerWidget->SetAnger(NewAnger);
 	}
 }

@@ -8,10 +8,11 @@
 class UQuitTimerWidget;
 class UQuitFloorWidget;
 class UQuitLetterAlertWidget;
+class UQuitAngerGaugeWidget;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
- * - 시간, 층, 사직서 알림 같은 칸을 자식 위젯으로 들고 있다.
+ * - 시간, 층, 사직서 알림, 분노 게이지 같은 칸을 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
@@ -45,6 +46,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideLetterAlert();
 
+	/** 내 분노 게이지를 바꾼다. (0 ~ 100) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetAnger(int32 NewAnger);
+
 protected:
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
@@ -57,4 +62,8 @@ protected:
 	/** 사직서 알림 칸 (WBP_HUD 안 이름: LetterAlertWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitLetterAlertWidget> LetterAlertWidget;
+
+	/** 내 분노 게이지 칸 (WBP_HUD 안 이름: AngerWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitAngerGaugeWidget> AngerWidget;
 };
