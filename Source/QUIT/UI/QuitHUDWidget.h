@@ -3,16 +3,18 @@
 
 #include "CoreMinimal.h"
 #include "UI/QuitUserWidget.h"
+#include "UI/QuitRankingRowWidget.h"   // FQuitRankingEntry를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
 class UQuitFloorWidget;
 class UQuitLetterAlertWidget;
 class UQuitAngerGaugeWidget;
+class UQuitRankingWidget;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
- * - 시간, 층, 사직서 알림, 분노 게이지 같은 칸을 자식 위젯으로 들고 있다.
+ * - 시간, 층, 사직서 알림, 분노 게이지, 순위 같은 칸을 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
@@ -50,6 +52,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetAnger(int32 NewAnger);
 
+	/** 분노 게이지 순위를 바꾼다. 순서 상관없이 넘기면 게이지 순으로 정렬해서 보여 준다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetRanking(const TArray<FQuitRankingEntry>& Entries);
+
 protected:
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
@@ -66,4 +72,8 @@ protected:
 	/** 내 분노 게이지 칸 (WBP_HUD 안 이름: AngerWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitAngerGaugeWidget> AngerWidget;
+
+	/** 분노 게이지 순위 칸 (WBP_HUD 안 이름: RankingWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitRankingWidget> RankingWidget;
 };
