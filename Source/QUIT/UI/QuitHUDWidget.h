@@ -1,21 +1,60 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
+// QuitHUDWidget.h
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
-#include "UI/QuitUserWidget.h"          
-#include "QuitHUDWidget.generated.h" 
+#include "UI/QuitUserWidget.h"
+#include "QuitHUDWidget.generated.h"
 
-/*
-  게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
-  - 남은 시간, 현재 층, 분노 게이지, 인벤토리 같은 칸을 BindWidget으로 하나씩 붙일 예정
-  - 값은 SetAnger(75)처럼 Set 함수로 받아서 화면을 바꾼다.
-*/
+class UQuitTimerWidget;
+class UQuitFloorWidget;
+class UQuitLetterAlertWidget;
 
-UCLASS()
+/**
+ * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
+ * - 시간, 층, 사직서 알림 같은 칸을 자식 위젯으로 들고 있다.
+ * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
+ * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
+ */
+UCLASS(Abstract)
 class QUIT_API UQuitHUDWidget : public UQuitUserWidget
 {
 	GENERATED_BODY()
-	
+
+public:
+	/** 남은 근무 시간을 바꾼다. (초 단위, 예: 252 → "04:12") */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetRemainingTime(float RemainingSeconds);
+
+	/** 현재 층을 바꾼다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetCurrentFloor(int32 FloorIndex);
+
+	/** 사직서 알림: 바닥에 떨어져 있음 */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowLetterOnFloor(int32 FloorIndex);
+
+	/** 사직서 알림: 다른 회사원이 들고 있음 */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowLetterHolder(const FText& HolderName, int32 FloorIndex);
+
+	/** 사직서 알림: 내가 들고 있음 */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowMyLetter();
+
+	/** 사직서 알림 숨기기 (사직서가 아직 안 나왔을 때) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideLetterAlert();
+
+protected:
+	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitTimerWidget> TimerWidget;
+
+	/** 현재 층 칸 (WBP_HUD 안 이름: FloorWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitFloorWidget> FloorWidget;
+
+	/** 사직서 알림 칸 (WBP_HUD 안 이름: LetterAlertWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitLetterAlertWidget> LetterAlertWidget;
 };

@@ -1,5 +1,56 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
-
+// QuitHUDWidget.cpp
 #include "UI/QuitHUDWidget.h"
+#include "UI/QuitTimerWidget.h"
+#include "UI/QuitFloorWidget.h"
+#include "UI/QuitLetterAlertWidget.h"
 
+// 아래 함수들은 모두 같은 방식이다.
+// 실제 표시는 각 칸 위젯이 하고, HUD는 받은 값을 넘겨주기만 한다.
+
+void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
+{
+	if (TimerWidget)
+	{
+		TimerWidget->SetRemainingTime(RemainingSeconds);
+	}
+}
+
+void UQuitHUDWidget::SetCurrentFloor(int32 FloorIndex)
+{
+	if (FloorWidget)
+	{
+		FloorWidget->SetFloor(FloorIndex);
+	}
+}
+
+void UQuitHUDWidget::ShowLetterOnFloor(int32 FloorIndex)
+{
+	if (LetterAlertWidget)
+	{
+		LetterAlertWidget->ShowLetterOnFloor(FloorIndex);
+	}
+}
+
+void UQuitHUDWidget::ShowLetterHolder(const FText& HolderName, int32 FloorIndex)
+{
+	if (LetterAlertWidget)
+	{
+		LetterAlertWidget->ShowLetterHolder(HolderName, FloorIndex);
+	}
+}
+
+void UQuitHUDWidget::ShowMyLetter()
+{
+	if (LetterAlertWidget)
+	{
+		LetterAlertWidget->ShowMyLetter();
+	}
+}
+
+void UQuitHUDWidget::HideLetterAlert()
+{
+	if (LetterAlertWidget)
+	{
+		LetterAlertWidget->HideWidget();
+	}
+}
