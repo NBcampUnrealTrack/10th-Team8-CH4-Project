@@ -2,15 +2,61 @@
 
 #include "MissionActor.h"
 #include "Net/UnrealNetwork.h"
+#include "Components/SceneComponent.h"
+#include "GameFramework/PlayerState.h"
+#include "FrameWork/QTPlayerState.h"
+
 
 
 AMissionActor::AMissionActor()
 {
+	//루트 컴포넌트
+	USceneComponent* missionRoot =
+		CreateDefaultSubobject<USceneComponent>(TEXT("MissionRoot"));
+
+	SetRootComponent(missionRoot);
+
 	bReplicates = true;
 }
 
-void AMissionActor::startMission()//	미션 시작 함수
+//void AMissionActor::BeginPlay()//테스트
+//{
+//	Super::BeginPlay();
+//
+//	if (HasAuthority())
+//	{
+//		FTimerHandle startTestHandle;
+//		FTimerHandle completeTestHandle;
+//
+//		/**2초 후 미션 시작*/
+//		GetWorldTimerManager().SetTimer(
+//			startTestHandle,
+//			this,
+//			&AMissionActor::startMission,
+//			2.0f,
+//			false
+//		);
+//
+//		/**4초 후 미션 완료*/
+//		GetWorldTimerManager().SetTimer(
+//			completeTestHandle,
+//			this,
+//			&AMissionActor::completeMission,
+//			4.0f,
+//			false
+//		);
+//	}
+//
+//}
+
+void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함수
 {
+	if (!IsValid(playerState))//	플레이어 상태가 유효하지 않으면 종료
+	{
+		UE_LOG(LogTemp, Warning, TEXT("유효하지 않은 플레이어!"));
+		return;
+	}
+
 	if (!HasAuthority())//	서버에서만 실행
 	{
 		return;
@@ -18,8 +64,15 @@ void AMissionActor::startMission()//	미션 시작 함수
 
 	if (isMissionStarted == false && isOnCooldown == false)
 	{
+		currentMissionPlayer = playerState;
 		isMissionStarted = true;
 		UE_LOG(LogTemp, Log, TEXT("미션 시작!"));
+
+		if (missionType == EMissionType::Press)//	Press 타입이면 바로 미션 완료
+		{
+			completeMission();
+		}
+
 		return;
 	}
 	else if(isMissionStarted == false && isOnCooldown == true)
@@ -40,19 +93,58 @@ void AMissionActor::completeMission()//	미션 완료 함수
 	{
 		return;
 	}
-
+	
+	//진행중인 미션인지를 확인
 	if (isMissionStarted == false)
 	{
-		UE_LOG(LogTemp, Log, TEXT("미션 시작전!"));
+		UE_LOG(LogTemp, Log, TEXT("진행중인 미션이 아닙니다!"));
 		return;
 	}
-	else if (isMissionStarted == true)
+	//	미션 수행자의 PlayerState를 확인
+	AQTPlayerState* playerState = 
+				Cast<AQTPlayerState>(currentMissionPlayer.Get());
+
+	if (!IsValid(playerState))
 	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("미션 수행자의 PlayerState가 유효하지 않습니다!"));
+		return;
+	}
+
+	//	미션 완료 처리
 		isMissionStarted = false;
-		isOnCooldown = true;
+
 		UE_LOG(LogTemp, Log, TEXT("미션 완료!"));
 
-		//미션 완료 시 쿨타임	시작
+		/**미션 보상 받기 전 분노 게이지*/
+		const int32 beforeGauge = playerState->get_anger_gauge();
+
+		/**분노 게이지에 보상 점수 추가*/
+		playerState->auth_add_anger_gauge(rewardScore);
+
+		/**미션 보상 받은 후 분노 게이지*/
+		const int32 afterGauge = playerState->get_anger_gauge();
+
+		// 완료한 플레이어 분노 게이지 증가
+		UE_LOG(LogTemp, Log,
+			TEXT("분노 게이지: %d -> %d || 미션 보상: %d점"),
+			beforeGauge,
+			afterGauge,
+			rewardScore);
+
+		// 미션 수행자 정보 초기화 시킴
+		currentMissionPlayer.Reset();
+		
+		//쿨타임이 없으면 즉시 재사용 가능하게
+		if (cooldownTime <= 0.0f)
+		{
+			isOnCooldown = false;
+			return;
+		}
+
+		//쿨타임 시작
+		isOnCooldown = true;
+
 		GetWorldTimerManager().SetTimer(
 			cooldownTimerHandle, 
 			this,
@@ -61,7 +153,6 @@ void AMissionActor::completeMission()//	미션 완료 함수
 			false
 		);
 	}
-}
 
 
 
@@ -84,4 +175,24 @@ void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(AMissionActor, isMissionStarted);
 	DOREPLIFETIME(AMissionActor, isOnCooldown);
 }
+
+
+
+
+
+void AMissionActor::onRepMissionStarted()//로그
+{
+	UE_LOG(LogTemp, Warning,
+		TEXT("미션 시작 상태: %s"),
+		isMissionStarted ? TEXT("true") : TEXT("false"));
+}
+
+void AMissionActor::onRepCooldown()//로그
+{
+	UE_LOG(LogTemp, Warning,
+		TEXT("쿨타임 상태: %s"),
+		isOnCooldown ? TEXT("true") : TEXT("false"));
+}
+
+
 
