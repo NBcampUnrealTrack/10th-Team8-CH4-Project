@@ -1,5 +1,6 @@
 ﻿#include "QTPlayerState.h"
 
+#include "Engine/World.h"
 #include "QTGameState.h"
 #include "Net/UnrealNetwork.h"
 
@@ -19,18 +20,22 @@ void AQTPlayerState::GetLifetimeReplicatedProps(
 
 void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 {
-	if (!HasAuthority())
+	if (!HasAuthority() || in_amount <= 0 || anger_gauge >= 100)
 	{
 		return;
 	}
 
-	/** 무조건 양수로만 더해짐 **/
-	if (in_amount <= 0)
-	{
-		return;
-	}
+	/** 100을 넘는 점수는 버린다 **/
+	anger_gauge += FMath::Min(in_amount, 100 - anger_gauge);
+	on_rep_anger_gauge();
 
+	/** 처음 100에 도달했을 때만 퇴사 가능 시각을 기록한다 **/
+	if (anger_gauge == 100 && !quit_ready)
+	{
+		auth_set_quit_ready(GetWorld()->GetTimeSeconds());
+	}
 }
+
 
 void AQTPlayerState::auth_set_quit_ready(double in_ready_server_time)
 {

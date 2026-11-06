@@ -17,7 +17,7 @@ public:
 	) const override;
 
 
-	/** 서버 전용. 양수의 분노 게이지를 상한 없이 추가한다... 일단은 **/
+	/** 서버 전용. 양수의 분노 게이지. MAX = 100 **/
 	void auth_add_anger_gauge(int32 in_amount);
 
 	/** 서버 전용. 처음 퇴사 가능 상태가 될 때의 서버 시각을 저장 **/
