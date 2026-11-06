@@ -57,6 +57,14 @@ public:
 	/**현재 미션 수행 중인 플레이어*/
 	TWeakObjectPtr<APlayerState> currentMissionPlayer;
 
+	/** hold 미션 타이머*/
+	FTimerHandle holdTimerHandle;
+	
+	/**hold 미션 완료까지 필요한 시간(초)*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	float holdDuration = 3.0f;
+
+
 	//함수 ------------------------
 
 	/** 미션 액터 생성자*/
@@ -77,6 +85,9 @@ public:
 		TArray<FLifetimeProperty>& outLifetimeProps
 	) const override;
 	
+	/**hold 미션 시작했다가 플레이어가 진행 취소(실패)*/
+	UFUNCTION(BlueprintCallable, Category = "Mission")
+	void cancelMission(APlayerState* playerState);
 
 	//로그용-----------------------------
 

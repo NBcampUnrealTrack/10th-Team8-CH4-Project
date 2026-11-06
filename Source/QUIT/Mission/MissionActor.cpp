@@ -72,6 +72,29 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 		{
 			completeMission();
 		}
+		else if (missionType == EMissionType::Hold)
+		{
+			//필요 시간이 0초 이하면 즉시 완료
+			if (holdDuration <= 0.0f)
+			{
+				completeMission();
+			}
+			else
+			{
+				//지정된 시간이 지나 완료 함수 실행
+				GetWorldTimerManager().SetTimer(
+					holdTimerHandle,
+					this,
+					&AMissionActor::completeMission,
+					holdDuration,
+					false
+				);
+				
+				UE_LOG(LogTemp, Log,
+					TEXT("Hold 미션 시작! %.1f초 필요"),
+					holdDuration);
+			}
+		}
 
 		return;
 	}
