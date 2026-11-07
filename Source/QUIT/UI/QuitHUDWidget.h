@@ -13,11 +13,12 @@ class UQuitAngerGaugeWidget;
 class UQuitRankingWidget;
 class UQuitInventoryWidget;
 class UQuitSkillSlotWidget;
+class UQuitIdCardWidget;
 class UTexture2D;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
- * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸을 자식 위젯으로 들고 있다.
+ * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증을 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
@@ -75,6 +76,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void StartRollCooldown(float Duration = 0.f);
 
+	/** 내 사원증 정보를 넣는다. (닉네임, 자리 번호 1 ~ 4, 자리 색) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetMyIdCard(const FText& PlayerName, int32 SeatNumber, FLinearColor SeatColor);
+
+	/** 내 사원증에 스턴을 보여 준다. (예: "잔소리 스턴", 3초) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowMyStun(const FText& StunName, float Seconds);
+
+	/** 내 사원증의 스턴 표시를 끈다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ClearMyStun();
+
 protected:
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
@@ -107,4 +120,8 @@ protected:
 	/** 구르기 칸 (WBP_HUD 안 이름: RollSlot) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitSkillSlotWidget> RollSlot;
+
+	/** 내 사원증 칸 (WBP_HUD 안 이름: IdCardWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitIdCardWidget> IdCardWidget;
 };

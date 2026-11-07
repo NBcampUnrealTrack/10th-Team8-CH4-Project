@@ -7,6 +7,7 @@
 #include "UI/QuitRankingWidget.h"
 #include "UI/QuitInventoryWidget.h"
 #include "UI/QuitSkillSlotWidget.h"
+#include "UI/QuitIdCardWidget.h"
 
 // 아래 함수들은 모두 같은 방식이다.
 // 실제 표시는 각 칸 위젯이 하고, HUD는 받은 값을 넘겨주기만 한다.
@@ -104,5 +105,29 @@ void UQuitHUDWidget::StartRollCooldown(float Duration)
 	if (RollSlot)
 	{
 		RollSlot->StartCooldown(Duration);
+	}
+}
+
+void UQuitHUDWidget::SetMyIdCard(const FText& PlayerName, int32 SeatNumber, FLinearColor SeatColor)
+{
+	if (IdCardWidget)
+	{
+		IdCardWidget->SetPlayerInfo(PlayerName, SeatNumber, SeatColor);
+	}
+}
+
+void UQuitHUDWidget::ShowMyStun(const FText& StunName, float Seconds)
+{
+	if (IdCardWidget)
+	{
+		IdCardWidget->ShowStun(StunName, Seconds);
+	}
+}
+
+void UQuitHUDWidget::ClearMyStun()
+{
+	if (IdCardWidget)
+	{
+		IdCardWidget->ClearStun();
 	}
 }
