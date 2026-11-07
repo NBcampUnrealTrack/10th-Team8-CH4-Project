@@ -12,11 +12,12 @@ class UQuitLetterAlertWidget;
 class UQuitAngerGaugeWidget;
 class UQuitRankingWidget;
 class UQuitInventoryWidget;
+class UQuitSkillSlotWidget;
 class UTexture2D;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
- * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리 같은 칸을 자식 위젯으로 들고 있다.
+ * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸을 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
@@ -66,6 +67,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ClearInventorySlot(int32 SlotIndex);
 
+	/** 몸통 박치기 쿨타임을 시작한다. (Duration 0 = 칸에 정해 둔 쿨타임, 기본 1.5초) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void StartBodySlamCooldown(float Duration = 0.f);
+
+	/** 구르기 쿨타임을 시작한다. (Duration 0 = 칸에 정해 둔 쿨타임) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void StartRollCooldown(float Duration = 0.f);
+
 protected:
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
@@ -90,4 +99,12 @@ protected:
 	/** 인벤토리 칸 (WBP_HUD 안 이름: InventoryWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitInventoryWidget> InventoryWidget;
+
+	/** 몸통 박치기 칸 (WBP_HUD 안 이름: BodySlamSlot) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitSkillSlotWidget> BodySlamSlot;
+
+	/** 구르기 칸 (WBP_HUD 안 이름: RollSlot) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitSkillSlotWidget> RollSlot;
 };

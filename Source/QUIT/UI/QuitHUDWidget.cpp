@@ -6,6 +6,7 @@
 #include "UI/QuitAngerGaugeWidget.h"
 #include "UI/QuitRankingWidget.h"
 #include "UI/QuitInventoryWidget.h"
+#include "UI/QuitSkillSlotWidget.h"
 
 // 아래 함수들은 모두 같은 방식이다.
 // 실제 표시는 각 칸 위젯이 하고, HUD는 받은 값을 넘겨주기만 한다.
@@ -87,5 +88,21 @@ void UQuitHUDWidget::ClearInventorySlot(int32 SlotIndex)
 	if (InventoryWidget)
 	{
 		InventoryWidget->ClearSlot(SlotIndex);
+	}
+}
+
+void UQuitHUDWidget::StartBodySlamCooldown(float Duration)
+{
+	if (BodySlamSlot)
+	{
+		BodySlamSlot->StartCooldown(Duration);
+	}
+}
+
+void UQuitHUDWidget::StartRollCooldown(float Duration)
+{
+	if (RollSlot)
+	{
+		RollSlot->StartCooldown(Duration);
 	}
 }
