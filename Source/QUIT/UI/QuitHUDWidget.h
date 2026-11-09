@@ -3,9 +3,10 @@
 
 #include "CoreMinimal.h"
 #include "UI/QuitUserWidget.h"
-#include "UI/QuitRankingRowWidget.h"   // FQuitRankingEntry를 쓰려고
-#include "UI/QuitGameLogRowWidget.h"   // EQuitLogType을 쓰려고
-#include "UI/QuitTodoRowWidget.h"      // FQuitTodoEntry를 쓰려고
+#include "UI/QuitRankingRowWidget.h"        // FQuitRankingEntry를 쓰려고
+#include "UI/QuitGameLogRowWidget.h"        // EQuitLogType을 쓰려고
+#include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
+#include "UI/QuitInteractPromptWidget.h"    // EQuitPromptKind를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -22,7 +23,7 @@ class UTexture2D;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
- * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증, 게임 로그, 포스트잇을 자식 위젯으로 들고 있다.
+ * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증, 게임 로그, 포스트잇, 상호작용 안내를 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
@@ -105,6 +106,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetTodoList(int32 FloorIndex, const TArray<FQuitTodoEntry>& Entries);
 
+	/** 상호작용 안내를 띄운다. (예: 꾹 누르기, "서버실 전원 내리기" / 아이템 필요면 LockedHint "리모컨 필요 · 3층 부장실") */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowInteractPrompt(EQuitPromptKind Kind, const FText& MissionName, const FText& LockedHint);
+
+	/** 상호작용 꾹 누르기 진행을 바꾼다. (0 ~ 1) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetInteractHoldProgress(float Progress);
+
+	/** 상호작용 연타 진행을 바꾼다. (예: 7, 12) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetInteractMashProgress(int32 Count, int32 MaxCount);
+
+	/** 상호작용 안내를 숨긴다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideInteractPrompt();
+
 protected:
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
@@ -149,6 +166,10 @@ protected:
 	/** 포스트잇 칸 (WBP_HUD 안 이름: PostItWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitPostItWidget> PostItWidget;
+
+	/** 상호작용 안내 칸 (WBP_HUD 안 이름: InteractWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitInteractPromptWidget> InteractWidget;
 
 private:
 	/** 마지막으로 받은 남은 근무 시간(초). 게임 로그 시각을 찍을 때 쓴다. */

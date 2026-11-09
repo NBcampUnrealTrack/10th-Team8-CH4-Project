@@ -10,6 +10,7 @@
 #include "UI/QuitIdCardWidget.h"
 #include "UI/QuitGameLogWidget.h"
 #include "UI/QuitPostItWidget.h"
+#include "UI/QuitInteractPromptWidget.h"
 
 // 아래 함수들은 모두 같은 방식이다.
 // 실제 표시는 각 칸 위젯이 하고, HUD는 받은 값을 넘겨주기만 한다.
@@ -169,5 +170,37 @@ void UQuitHUDWidget::SetTodoList(int32 FloorIndex, const TArray<FQuitTodoEntry>&
 	if (PostItWidget)
 	{
 		PostItWidget->SetTodoList(FloorIndex, Entries);
+	}
+}
+
+void UQuitHUDWidget::ShowInteractPrompt(EQuitPromptKind Kind, const FText& MissionName, const FText& LockedHint)
+{
+	if (InteractWidget)
+	{
+		InteractWidget->ShowPrompt(Kind, MissionName, LockedHint);
+	}
+}
+
+void UQuitHUDWidget::SetInteractHoldProgress(float Progress)
+{
+	if (InteractWidget)
+	{
+		InteractWidget->SetHoldProgress(Progress);
+	}
+}
+
+void UQuitHUDWidget::SetInteractMashProgress(int32 Count, int32 MaxCount)
+{
+	if (InteractWidget)
+	{
+		InteractWidget->SetMashProgress(Count, MaxCount);
+	}
+}
+
+void UQuitHUDWidget::HideInteractPrompt()
+{
+	if (InteractWidget)
+	{
+		InteractWidget->HidePrompt();
 	}
 }
