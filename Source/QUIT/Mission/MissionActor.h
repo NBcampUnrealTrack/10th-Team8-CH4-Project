@@ -64,6 +64,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
 	float holdDuration = 3.0f;
 
+	/**Mash 미션 완료에 필요한 입력 횟수(초)*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	int32 mashRequiredCount = 10;
+
+	/**Mash 미션 누적 입력 횟수*/ 
+	UPROPERTY(ReplicatedUsing = onRepMashPressCount,
+		BlueprintReadOnly, Category = "Mission")
+	int32 mashPressCount = 0;
+
+	/** mash 미션 감소 시작까지 기다리는 시간*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	float mashDecayDelay = 1.0f;
+
+	/** mash 미션 진행도 감소 간격*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	float mashDecayInterval = 0.5f;
+
+	/**mash 미션 진행도 감소 타이머*/
+	FTimerHandle mashDecayTimerHandle;
 
 	//함수 ------------------------
 
@@ -89,13 +108,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Mission")
 	void cancelMission(APlayerState* playerState);
 
-	//로그용-----------------------------
+	/**Mash 미션 입력 홧수를 증가시키는 합수*/
+	UFUNCTION(BlueprintCallable, Category = "Mission")
+	void addMashPress(APlayerState* playerState);
 
-	/** 미션 시작 상태가 클랑이언트 복제될 때 호출(로그용)*/
+	/** Mash 미션 진행도를 감소시키는 함수 */
+	void decreaseMashProgress();
+
+
+
+	/** 미션 시작 상태가 클랑이언트 복제될 때 호출*/
 	UFUNCTION()
 	void onRepMissionStarted();
 
-	/**클라이언트에서 쿨타임 생긴되면 호출(로그용)*/
+	/**클라이언트에서 mash 진행도 변경을 확인*/
+	UFUNCTION()
+	void onRepMashPressCount();
+
+	/**클라이언트에서 쿨타임 생긴되면 호출*/
 	UFUNCTION()
 	void onRepCooldown();
 

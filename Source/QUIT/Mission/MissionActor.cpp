@@ -64,8 +64,17 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 
 	if (isMissionStarted == false && isOnCooldown == false)
 	{
+		/** 미션 수행자 저장 */
 		currentMissionPlayer = playerState;
+
+		/** Mash 미션이면 입력 횟수 초기화 */
+		if (missionType == EMissionType::Mash)
+		{
+			mashPressCount = 0;
+		}
+
 		isMissionStarted = true;
+
 		UE_LOG(LogTemp, Log, TEXT("미션 시작!"));
 
 		if (missionType == EMissionType::Press)//	Press 타입이면 바로 미션 완료
@@ -134,6 +143,12 @@ void AMissionActor::completeMission()//	미션 완료 함수
 		return;
 	}
 
+	//남아있는 hold 타이머 정리
+	GetWorldTimerManager().ClearTimer(holdTimerHandle);
+
+	//mash 감소 타이머 정리
+	GetWorldTimerManager().ClearTimer(mashDecayTimerHandle);
+
 	//	미션 완료 처리
 		isMissionStarted = false;
 
@@ -197,6 +212,124 @@ void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	//복제할 변수 등록
 	DOREPLIFETIME(AMissionActor, isMissionStarted);
 	DOREPLIFETIME(AMissionActor, isOnCooldown);
+	DOREPLIFETIME(AMissionActor, mashPressCount);
+}
+
+void AMissionActor::cancelMission(APlayerState* playerState)
+{
+	/**서버에서만 실행*/
+	if (!HasAuthority())
+	{
+		return;
+	}
+	/**hold 인지 mash 인지 확인*/
+	if (missionType != EMissionType::Hold &&
+		missionType != EMissionType::Mash)
+	{
+		return;
+	}
+
+	/** 진행 중인지 확인*/
+	if (!isMissionStarted)
+	{
+		return;
+	}
+
+	/** 미션 수행자 확인 */
+	if (!IsValid(playerState) ||
+		currentMissionPlayer.Get() != playerState)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("미션 수행자가 아니므로 취소할 수 없습니다!"));
+		return;
+	}
+
+	//mash 진행도 초기화
+	mashPressCount = 0;
+
+	/** 미션 상태 초기화 */
+	isMissionStarted = false;
+	currentMissionPlayer.Reset();
+
+	UE_LOG(LogTemp, Log, TEXT("미션 취소!"));
+
+}
+
+void AMissionActor::addMashPress(APlayerState* playerState)
+{
+	/**서버에서만 실행*/
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	/**Mash 미션이 진행 중인지 확인*/
+	if (missionType != EMissionType::Mash || !isMissionStarted)
+	{
+		return;
+	}
+	
+	/** 미션을 시작한 플레이어인지 확인*/
+	if (!IsValid(playerState) ||
+		currentMissionPlayer.Get() != playerState)
+	{
+		return;
+	}
+
+	/** 입력 횟수 증가 */
+	mashPressCount++;
+
+	UE_LOG(LogTemp, Log,
+		TEXT("Mash 진행: %d / %d"),
+		mashPressCount,
+		mashRequiredCount);
+
+	/** 입력 횟수를 채우면 미션 완료 */
+	if (mashPressCount >= FMath::Max(1, mashRequiredCount))
+	{
+		completeMission();
+		return;
+	}
+
+	/**마지막 입력으로 부터 일정 시간 후 진행도 감소 시작*/
+	GetWorldTimerManager().SetTimer(
+		mashDecayTimerHandle,
+		this,
+		&AMissionActor::decreaseMashProgress,
+		FMath::Max(0.01f, mashDecayInterval),//반복실행 간격
+		true,
+		FMath::Max(0.01f, mashDecayDelay)//첫 감소까지 대기 시간
+	);
+
+}
+
+void AMissionActor::decreaseMashProgress()
+{
+	/**서버에서만 실행*/
+	if (!HasAuthority())
+	{
+		return;
+	}
+	/**Mash 미션이 진행 중인지 확인*/
+	if (missionType != EMissionType::Mash || !isMissionStarted)
+	{
+		GetWorldTimerManager().ClearTimer(mashDecayTimerHandle);
+		return;
+	}
+	/** 진행도 1 감소, 최소 0 유지 */
+	mashPressCount = FMath::Max(0, mashPressCount - 1);
+
+	UE_LOG(LogTemp, Log,
+		TEXT("Mash 진행 감소: %d / %d"),
+		mashPressCount,
+		mashRequiredCount);
+
+	/** 진행도가 0이면 감소 중지*/
+	if (mashPressCount <= 0)
+	{
+		GetWorldTimerManager().ClearTimer(mashDecayTimerHandle);
+	}
+
 }
 
 
@@ -208,6 +341,14 @@ void AMissionActor::onRepMissionStarted()//로그
 	UE_LOG(LogTemp, Warning,
 		TEXT("미션 시작 상태: %s"),
 		isMissionStarted ? TEXT("true") : TEXT("false"));
+}
+
+void AMissionActor::onRepMashPressCount()
+{
+	UE_LOG(LogTemp, Warning,
+		TEXT("Mash 진행도: %d / %d"),
+		mashPressCount,
+		mashRequiredCount);
 }
 
 void AMissionActor::onRepCooldown()//로그
