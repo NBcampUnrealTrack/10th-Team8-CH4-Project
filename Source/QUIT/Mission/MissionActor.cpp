@@ -203,6 +203,7 @@ void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 
 
 
+
 void AMissionActor::onRepMissionStarted()//로그
 {
 	UE_LOG(LogTemp, Warning,
