@@ -25,14 +25,30 @@ void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 		return;
 	}
 
+	AQTGameState* qt_game_state = GetWorld()
+		? GetWorld()->GetGameState<AQTGameState>()
+		: nullptr;
+
+	if (!qt_game_state)
+	{
+		return;
+	}
+
 	/** 100을 넘는 점수는 버린다 **/
+	const int32 old_gauge = anger_gauge;
 	anger_gauge += FMath::Min(in_amount, 100 - anger_gauge);
 	on_rep_anger_gauge();
+
+	UE_LOG(LogTemp, Log, TEXT("!! 게이지 증가. PlayerId: %d / %d -> %d"),
+		GetPlayerId(),
+		old_gauge,
+		anger_gauge
+	);
 
 	/** 처음 100에 도달했을 때만 퇴사 가능 시각을 기록한다 **/
 	if (anger_gauge == 100 && !quit_ready)
 	{
-		auth_set_quit_ready(GetWorld()->GetTimeSeconds());
+		auth_set_quit_ready(qt_game_state->GetServerWorldTimeSeconds());
 	}
 }
 
