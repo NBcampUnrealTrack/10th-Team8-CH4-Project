@@ -4,6 +4,8 @@
 #include "CoreMinimal.h"
 #include "UI/QuitUserWidget.h"
 #include "UI/QuitRankingRowWidget.h"   // FQuitRankingEntry를 쓰려고
+#include "UI/QuitGameLogRowWidget.h"   // EQuitLogType을 쓰려고
+#include "UI/QuitTodoRowWidget.h"      // FQuitTodoEntry를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -14,11 +16,13 @@ class UQuitRankingWidget;
 class UQuitInventoryWidget;
 class UQuitSkillSlotWidget;
 class UQuitIdCardWidget;
+class UQuitGameLogWidget;
+class UQuitPostItWidget;
 class UTexture2D;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
- * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증을 자식 위젯으로 들고 있다.
+ * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증, 게임 로그, 포스트잇을 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
@@ -88,6 +92,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ClearMyStun();
 
+	/** 게임 로그에 한 줄 추가한다. 시각은 지금 남은 근무 시간으로 자동으로 붙는다.
+	 *  (예: 미션 완료, "TIL장인", "커피 머신 고장 내기 +10" / 이름 없는 안내는 PlayerName을 비운다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void AddLog(EQuitLogType Type, const FText& PlayerName, const FText& Message);
+
+	/** 게임 로그를 모두 지운다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ClearLog();
+
+	/** 포스트잇 "오늘의 할 일"을 바꾼다. FloorIndex 층 탭에 동그라미를 치고 그 층 미션을 보여 준다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetTodoList(int32 FloorIndex, const TArray<FQuitTodoEntry>& Entries);
+
 protected:
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
@@ -124,4 +141,16 @@ protected:
 	/** 내 사원증 칸 (WBP_HUD 안 이름: IdCardWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitIdCardWidget> IdCardWidget;
+
+	/** 게임 로그 칸 (WBP_HUD 안 이름: GameLogWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitGameLogWidget> GameLogWidget;
+
+	/** 포스트잇 칸 (WBP_HUD 안 이름: PostItWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitPostItWidget> PostItWidget;
+
+private:
+	/** 마지막으로 받은 남은 근무 시간(초). 게임 로그 시각을 찍을 때 쓴다. */
+	float LastRemainingSeconds = 0.f;
 };
