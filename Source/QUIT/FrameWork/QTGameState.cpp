@@ -14,6 +14,8 @@ void AQTGameState::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(AQTGameState, match_result);
 	DOREPLIFETIME(AQTGameState, letter_released);
 	DOREPLIFETIME(AQTGameState, letter_state);
+	DOREPLIFETIME(AQTGameState, letter_holder);
+
 }
 
 void AQTGameState::auth_set_match_phase(EQTMatchPhase in_phase)
@@ -176,3 +178,23 @@ void AQTGameState::try_broadcast_match_ended()
 	match_ended_notified = true;
 	on_match_ended.Broadcast(match_result);
 }
+
+void AQTGameState::auth_set_letter_held(AQTPlayerState* in_holder)
+{
+	if (!HasAuthority()
+		|| !in_holder
+		|| !letter_released
+		|| letter_state != EQTLetterState::AtSpawn)
+	{
+		return;
+	}
+
+	letter_holder = in_holder;
+	letter_state = EQTLetterState::Held;
+}
+
+AQTPlayerState* AQTGameState::get_letter_holder() const
+{
+	return letter_holder;
+}
+

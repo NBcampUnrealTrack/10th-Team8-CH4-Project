@@ -5,7 +5,9 @@
 #include "TimerManager.h"
 #include "QTGameMode.generated.h"
 
+class AActor;
 class AQTGameState;
+class AQTPlayerState;
 struct FQTMatchResult;
 
 
@@ -21,6 +23,18 @@ public:
 
 	/** 플레이어 입장 후 현재 인원과 매치 시작 조건을 확인**/
 	virtual void PostLogin(APlayerController* NewPlayer) override;
+
+	/** 서버 전용. 플레이어가 가까운 사직서를 줍는지 판정함 **/
+	UFUNCTION(BlueprintCallable, Category = "QT|Letter")
+	bool try_pick_letter(APlayerController* in_player_controller, AActor* in_letter_actor);
+
+	/** 서버 전용. 진행 중인 매치에서 플레이어에게 점수를 지급함 **/
+	UFUNCTION(BlueprintCallable, Category = "QT|Gauge")
+	bool add_anger_gauge(
+		AQTPlayerState* in_player,
+		int32 in_amount,
+		FName in_mission_id
+	);
 
 protected:
 	/** 기본 인원 4명 -> BP의 Class Default 에서 수정해서 테스트하세요 **/
@@ -64,5 +78,4 @@ protected:
 
 	/** 시간 종료 시 현재 플레이어들의 순위 표시 **/
 	FQTMatchResult build_time_up_result(AQTGameState* in_game_state);
-
 };

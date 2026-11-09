@@ -111,11 +111,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Letter")
 	EQTLetterState get_letter_state() const;
 
+	/** 서버 전용. 줍기가 확정되면 보유자와 상태를 기록함 **/
+	void auth_set_letter_held(AQTPlayerState* in_holder);
+
+	/** 서버·클라에서 사직서 보유자를 조회함 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Letter")
+	AQTPlayerState* get_letter_holder() const;
+
 	/** PlayerState 게이지 변경 노티**/
 	void notify_anger_gauge_changed(AQTPlayerState* in_player, int32 in_gauge);
 
 	/** PlayerState의 최초 퇴사 가능 상태 노티 **/
 	void notify_quit_ready(AQTPlayerState* in_player);
+
+
+
+
+
+
 
 protected:
 	/** 서버·클라에서 매치 상태 변경을 알리고, 결과 준비 여부 **/
@@ -153,9 +166,13 @@ protected:
 	UPROPERTY(ReplicatedUsing = on_rep_letter_released)
 	bool letter_released = false;
 
-	/** 서버가 변경, 클라이언트에 복제하는 사직서 상태 **/
+	/** 서버가 변경, 클라이언트에 복제하는 사직서 !!!!상태!!!! **/
 	UPROPERTY(Replicated)
 	EQTLetterState letter_state = EQTLetterState::Locked;
+
+	/** 서버가 변경, 클라이언트에 복제하는 사직서 !!!!보유자!!!! **/
+	UPROPERTY(Replicated)
+	TObjectPtr<AQTPlayerState> letter_holder = nullptr;
 
 	/** 종료 이벤트를 현재 실행 중인 서버·클라에 이미 전달했는지 나타냄 **/
 	bool match_ended_notified = false;

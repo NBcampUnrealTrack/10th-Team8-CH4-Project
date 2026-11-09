@@ -1,5 +1,6 @@
 ﻿#include "QTGameMode.h"
 
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "QTGameState.h"
 #include "QTPlayerState.h"
@@ -27,6 +28,31 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 
 	UE_LOG(LogTemp, Log, TEXT("!! 플레이어 입장. 현재 인원: %d명"), qt_game_state->PlayerArray.Num());
 	try_start_match();
+}
+
+bool AQTGameMode::add_anger_gauge(
+	AQTPlayerState* in_player,
+	int32 in_amount,
+	FName in_mission_id
+)
+{
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
+	/** 진행 중인 매치의 실제 참가 플레이어에게만 양수 점수를 지급한다 **/
+	if (!HasAuthority()
+		|| !qt_game_state
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::Playing
+		|| !in_player
+		|| in_player->GetWorld() != GetWorld()
+		|| !qt_game_state->PlayerArray.Contains(in_player)
+		|| in_amount <= 0
+		|| in_mission_id.IsNone())
+	{
+		return false;
+	}
+
+	in_player->auth_add_anger_gauge(in_amount);
+	return true;
 }
 
 void AQTGameMode::try_start_match()
@@ -205,4 +231,48 @@ FQTMatchResult AQTGameMode::build_time_up_result(
 	}
 
 	return result;
+}
+
+bool AQTGameMode::try_pick_letter(
+	APlayerController* in_player_controller,
+	AActor* in_letter_actor
+)
+{
+	if (!HasAuthority() || !in_player_controller || !in_letter_actor)
+	{
+		return false;
+	}
+
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+	APawn* player_pawn = in_player_controller->GetPawn();
+	AQTPlayerState* qt_player_state =
+		in_player_controller->GetPlayerState<AQTPlayerState>();
+
+	if (!qt_game_state || !player_pawn || !qt_player_state
+		|| in_letter_actor->GetWorld() != GetWorld()
+		|| !in_letter_actor->ActorHasTag(TEXT("QTLetter"))
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::Playing
+		|| !qt_game_state->is_letter_released()
+		|| qt_game_state->get_letter_state() != EQTLetterState::AtSpawn
+		|| qt_game_state->get_letter_holder())
+	{
+		return false;
+	}
+
+	/** 테스트용 줍기 거리: 플레이어와 사직서 사이 200cm 이내 **/
+	const float pick_distance = 200.0f;
+	if (FVector::DistSquared(
+		player_pawn->GetActorLocation(),
+		in_letter_actor->GetActorLocation()
+	) > FMath::Square(pick_distance))
+	{
+		return false;
+	}
+
+	qt_game_state->auth_set_letter_held(qt_player_state);
+
+	UE_LOG(LogTemp, Log, TEXT("!! 사직서 줍기 성공. PlayerId: %d"),
+		qt_player_state->GetPlayerId());
+
+	return true;
 }
