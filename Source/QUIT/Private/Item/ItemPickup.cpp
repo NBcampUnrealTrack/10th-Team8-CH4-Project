@@ -1,6 +1,7 @@
 ﻿#include "Item/ItemPickup.h"
 #include "Item/ItemDefinition.h"
 #include "Item/ItemLog.h"
+#include "GameFramework/Character.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/AssetManager.h"
@@ -39,6 +40,8 @@ void AItemPickup::OnConstruction(const FTransform& Transform)
 void AItemPickup::BeginPlay()
 {
 	Super::BeginPlay();
+
+	Mesh->OnComponentBeginOverlap.AddDynamic(this, &AItemPickup::OnMeshBeginOverlap);
 
 	if (!ItemDefinition)
 	{
@@ -126,4 +129,29 @@ void AItemPickup::DebugTrigger()
 		}
 		break;
 	}
+}
+
+void AItemPickup::OnMeshBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	if (bPickedUp)
+	{
+		return;
+	}
+
+	const ACharacter* Character = Cast<ACharacter>(OtherActor);
+
+	if (!Character || !Character->IsPlayerControlled())
+	{
+		return;
+	}
+
+	bPickedUp = true;
+
+	const FString ItemName = ItemDefinition ? ItemDefinition->DisplayName.ToString() : TEXT("(데이터 없음)");
+	UE_LOG(LogItem, Log, TEXT("[획득] '%s'을(를) %s이(가) 획득했습니다."), *ItemName, *Character->GetName());
+
+	OnPickedUp(OtherActor);
+
+	Destroy();
 }
