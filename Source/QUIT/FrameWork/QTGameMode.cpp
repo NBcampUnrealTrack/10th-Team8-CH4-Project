@@ -13,19 +13,19 @@ AQTGameMode::AQTGameMode()
 void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
-		UE_LOG(LogTemp, Log, TEXT("!! 플레이어가 서버에 입장했습니다."));
+	UE_LOG(LogTemp, Log, TEXT("!! 플레이어가 서버에 입장했습니다."));
 
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
 	/** GameState가 준비되지 않았다면 인원을 읽지 않는다 **/
 	if (!qt_game_state)
 	{
-		UE_LOG(LogTemp,Warning,TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다.")
+		UE_LOG(LogTemp, Warning, TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다.")
 		);
 		return;
 	}
 
-	UE_LOG(LogTemp,Log,TEXT("!! 플레이어 입장. 현재 인원: %d명"),qt_game_state->PlayerArray.Num());
+	UE_LOG(LogTemp, Log, TEXT("!! 플레이어 입장. 현재 인원: %d명"), qt_game_state->PlayerArray.Num());
 	try_start_match();
 }
 
@@ -54,7 +54,7 @@ void AQTGameMode::try_start_match()
 		false
 	);
 
-	UE_LOG(LogTemp,Log,TEXT("!! 시작 인원 충족. %.1f초 뒤 매치를 시작합니다."),start_delay);
+	UE_LOG(LogTemp, Log, TEXT("!! 시작 인원 충족. %.1f초 뒤 매치를 시작합니다."), start_delay);
 }
 
 void AQTGameMode::start_match()
@@ -70,7 +70,7 @@ void AQTGameMode::start_match()
 	if (qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart
 		|| qt_game_state->PlayerArray.Num() < min_players_to_start)
 	{
-		UE_LOG(LogTemp, Warning,TEXT("!! 매치 시작 취소: 현재 인원이 부족하거나 이미 시작됐습니다.")
+		UE_LOG(LogTemp, Warning, TEXT("!! 매치 시작 취소: 현재 인원이 부족하거나 이미 시작됐습니다.")
 		);
 		return;
 	}
@@ -93,7 +93,7 @@ void AQTGameMode::start_match()
 	);
 
 
-	UE_LOG(LogTemp,Log,TEXT("!! 매치 시작. 현재 인원: %d명"),
+	UE_LOG(LogTemp, Log, TEXT("!! 매치 시작. 현재 인원: %d명"),
 		qt_game_state->PlayerArray.Num()
 	);
 
@@ -112,6 +112,19 @@ void AQTGameMode::check_match_timer()
 
 	if (qt_game_state->get_remaining_time() > 0.0)
 	{
+		/** 서버 전용. 사직서를 아직 풀지 않았고 시간 조건을 충족하면 풀음 **/
+		if (!qt_game_state->is_letter_released()
+			&& qt_game_state->get_elapsed_ratio() >= letter_release_ratio)
+		{
+			qt_game_state->auth_set_letter_released();
+
+			UE_LOG(
+				LogTemp,
+				Log,
+				TEXT("!! 사직서 풀림. 상태: AtSpawn (사직서 외형은 아직 연결되지 않음)")
+			);
+		}
+
 		return;
 	}
 
@@ -125,71 +138,71 @@ void AQTGameMode::check_match_timer()
 
 	for (const FQTPlayerResult& player_result : result.rankings)
 	{
-		UE_LOG(LogTemp,Log,TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d"),
+		UE_LOG(LogTemp, Log, TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d"),
 			player_result.rank,
 			player_result.player_id,
 			player_result.anger_gauge
 		);
 	}
 }
-	/** 시간 종료로 인한 실패 **/
-	FQTMatchResult AQTGameMode::build_time_up_result(
-			AQTGameState* in_game_state
-		)
+/** 시간 종료로 인한 실패 **/
+FQTMatchResult AQTGameMode::build_time_up_result(
+	AQTGameState* in_game_state
+)
 
+{
+	FQTMatchResult result;
+	result.end_reason = EQTMatchEndReason::TimeUp;
+	result.winner_player_id = INDEX_NONE;
+
+	for (APlayerState* player_state : in_game_state->PlayerArray)
+	{
+		AQTPlayerState* qt_player_state = Cast<AQTPlayerState>(player_state);
+
+		if (!qt_player_state)
 		{
-		FQTMatchResult result;
-		result.end_reason = EQTMatchEndReason::TimeUp;
-		result.winner_player_id = INDEX_NONE;
-
-		for (APlayerState* player_state : in_game_state->PlayerArray)
-		{
-			AQTPlayerState* qt_player_state = Cast<AQTPlayerState>(player_state);
-
-			if (!qt_player_state)
-			{
-				continue;
-			}
-
-			FQTPlayerResult player_result;
-			player_result.player_id = qt_player_state->GetPlayerId();
-			player_result.player_name = qt_player_state->GetPlayerName();
-			player_result.anger_gauge = qt_player_state->get_anger_gauge();
-			player_result.quit_ready = qt_player_state->is_quit_ready();
-			player_result.quit_ready_time = qt_player_state->get_quit_ready_time();
-
-			result.rankings.Add(player_result);
+			continue;
 		}
 
-		/** 순위 정렬: 게이지 내림차순, 퇴사 가능 여부, 퇴사 가능 시각, PlayerId 오름차순 **/
-		result.rankings.Sort(
-			[](const FQTPlayerResult& in_a, const FQTPlayerResult& in_b)
-			{
-				if (in_a.anger_gauge != in_b.anger_gauge)
-				{
-					return in_a.anger_gauge > in_b.anger_gauge;
-				}
+		FQTPlayerResult player_result;
+		player_result.player_id = qt_player_state->GetPlayerId();
+		player_result.player_name = qt_player_state->GetPlayerName();
+		player_result.anger_gauge = qt_player_state->get_anger_gauge();
+		player_result.quit_ready = qt_player_state->is_quit_ready();
+		player_result.quit_ready_time = qt_player_state->get_quit_ready_time();
 
-				if (in_a.quit_ready != in_b.quit_ready)
-				{
-					return in_a.quit_ready;
-				}
-
-				if (in_a.quit_ready
-					&& in_a.quit_ready_time != in_b.quit_ready_time)
-				{
-					return in_a.quit_ready_time < in_b.quit_ready_time;
-				}
-
-				return in_a.player_id < in_b.player_id;
-			}
-		);
-
-		/** 순위 부여: 1부터 시작 **/
-		for (int32 index = 0; index < result.rankings.Num(); ++index)
-		{
-			result.rankings[index].rank = index + 1;
-		}
-
-		return result;
+		result.rankings.Add(player_result);
 	}
+
+	/** 순위 정렬: 게이지 내림차순, 퇴사 가능 여부, 퇴사 가능 시각, PlayerId 오름차순 **/
+	result.rankings.Sort(
+		[](const FQTPlayerResult& in_a, const FQTPlayerResult& in_b)
+		{
+			if (in_a.anger_gauge != in_b.anger_gauge)
+			{
+				return in_a.anger_gauge > in_b.anger_gauge;
+			}
+
+			if (in_a.quit_ready != in_b.quit_ready)
+			{
+				return in_a.quit_ready;
+			}
+
+			if (in_a.quit_ready
+				&& in_a.quit_ready_time != in_b.quit_ready_time)
+			{
+				return in_a.quit_ready_time < in_b.quit_ready_time;
+			}
+
+			return in_a.player_id < in_b.player_id;
+		}
+	);
+
+	/** 순위 부여: 1부터 시작 **/
+	for (int32 index = 0; index < result.rankings.Num(); ++index)
+	{
+		result.rankings[index].rank = index + 1;
+	}
+
+	return result;
+}

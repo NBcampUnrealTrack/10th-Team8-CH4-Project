@@ -12,11 +12,11 @@ void AQTGameState::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(AQTGameState, match_start_server_time);
 	DOREPLIFETIME(AQTGameState, match_end_server_time);
 	DOREPLIFETIME(AQTGameState, match_result);
+	DOREPLIFETIME(AQTGameState, letter_released);
+	DOREPLIFETIME(AQTGameState, letter_state);
 }
 
-
-
-void AQTGameState::auth_set_match_phase(EQTMatchPhase in_phase) 
+void AQTGameState::auth_set_match_phase(EQTMatchPhase in_phase)
 {
 	if (!HasAuthority())
 	{
@@ -33,7 +33,7 @@ void AQTGameState::auth_set_match_phase(EQTMatchPhase in_phase)
 }
 
 /** 서버 전용. 시작·종료 서버 시각을 설정함 **/
-void AQTGameState::auth_set_match_times( 
+void AQTGameState::auth_set_match_times(
 	double in_start_server_time,
 	double in_end_server_time
 )
@@ -54,7 +54,7 @@ void AQTGameState::auth_set_match_times(
 }
 
 /** 서버 전용. 확정된 매치 결과를 저장함 **/
-void AQTGameState::auth_set_match_result(const FQTMatchResult& in_result) 
+void AQTGameState::auth_set_match_result(const FQTMatchResult& in_result)
 {
 	if (!HasAuthority())
 	{
@@ -62,8 +62,21 @@ void AQTGameState::auth_set_match_result(const FQTMatchResult& in_result)
 	}
 
 	/** 결과가 확정되면 종료 이벤트 발생 가능 여부를 확인함 **/
-	match_result = in_result; 
-	on_rep_match_result(); 
+	match_result = in_result;
+	on_rep_match_result();
+}
+
+void AQTGameState::auth_set_letter_released()
+{
+	if (!HasAuthority() || letter_released)
+	{
+		return;
+	}
+
+	/** 처음 풀릴 때는 등장 위치 상태로 시작함 **/
+	letter_state = EQTLetterState::AtSpawn;
+	letter_released = true;
+	on_rep_letter_released();
 }
 
 EQTMatchPhase AQTGameState::get_match_phase() const
@@ -108,6 +121,16 @@ FQTMatchResult AQTGameState::get_match_result() const
 	return match_result;
 }
 
+bool AQTGameState::is_letter_released() const
+{
+	return letter_released;
+}
+
+EQTLetterState AQTGameState::get_letter_state() const
+{
+	return letter_state;
+}
+
 void AQTGameState::notify_anger_gauge_changed(
 	AQTPlayerState* in_player,
 	int32 in_gauge
@@ -130,6 +153,14 @@ void AQTGameState::on_rep_match_phase()
 void AQTGameState::on_rep_match_result()
 {
 	try_broadcast_match_ended();
+}
+
+void AQTGameState::on_rep_letter_released()
+{
+	if (letter_released)
+	{
+		on_letter_released.Broadcast();
+	}
 }
 
 void AQTGameState::try_broadcast_match_ended()

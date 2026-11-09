@@ -44,6 +44,14 @@ protected:
 	/** 진행 중인 매치의 제한 시간이 끝났는지 확인 **/
 	void check_match_timer();
 
+	/** 서버 전용. 진행 중인 매치에서 사직서가 풀리는 경과 비율 **/
+	UPROPERTY(
+		EditDefaultsOnly,
+		Category = "QT|Settings",
+		meta = (ClampMin = "0.0", ClampMax = "1.0")
+	)
+	float letter_release_ratio = 0.3f;
+
 	/** 제한 시간 확인 간격 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
 	float timer_check_interval = 0.1f;
