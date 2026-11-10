@@ -1,6 +1,8 @@
 ﻿#include "QTGameState.h"
 
 #include "Net/UnrealNetwork.h"
+/** 사직서 보유자의 PlayerId를 로그에 출력하기 위한 include (추가) **/
+#include "QTPlayerState.h"
 
 void AQTGameState::GetLifetimeReplicatedProps(
 	TArray<FLifetimeProperty>& OutLifetimeProps
@@ -176,6 +178,16 @@ void AQTGameState::on_rep_letter_holder()
 	AQTPlayerState* old_holder = cached_letter_holder;
 	cached_letter_holder = letter_holder;
 	on_letter_holder_changed.Broadcast(old_holder, letter_holder);
+
+	/** 서버 변경·클라이언트 복제에서 같은 보유자 PlayerId를 받았는지 확인함 (추가) **/
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("!! 사직서 보유자 변경 [%s]. 이전 PlayerId: %d / 새 PlayerId: %d"),
+		HasAuthority() ? TEXT("서버") : TEXT("클라이언트"),
+		old_holder ? old_holder->GetPlayerId() : INDEX_NONE,
+		letter_holder ? letter_holder->GetPlayerId() : INDEX_NONE
+	);
 }
 
 void AQTGameState::try_broadcast_match_ended()
