@@ -11,7 +11,7 @@ AItemPickup::AItemPickup()
 	PrimaryActorTick.bCanEverTick = false;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 
-	// 메시 컴포넌트를 만들고 루트로 지정 (액터의 위치/회전 기준이 됩니다.)
+	// 메시 컴포넌트를 만들고 루트로 지정 (액터의 위치/회전 기준)
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
 	SetRootComponent(Mesh);
 
