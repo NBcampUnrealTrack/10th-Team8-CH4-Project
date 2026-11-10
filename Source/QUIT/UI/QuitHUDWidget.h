@@ -30,7 +30,8 @@ class UTexture2D;
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
  * - 사직서를 들었는지(SetHoldingLetter)에 따라 화면 상태가 바뀐다. (평소: 몸통 박치기만 / 든 동안: 몸통 박치기 잠김 + 구르기)
  * - 사직서를 막 들었을 때(false → true)는 "사직서 획득!" 배너가 저절로 뜬다.
- * - 사직서를 든 동안에는 정문 위치 표시("1층 정문 32m")도 켜진다. 정문은 QuitGate 태그가 붙은 액터.
+ * - 탈출 조건은 분노 게이지 100 + 사직서. 사직서는 게이지와 상관없이 들 수 있지만, 정문 위치 표시("1층 정문 32m")는
+ *   둘 다 갖췄을 때만 켜진다. 든 채로 게이지가 100이 되는 순간에는 "퇴사 가능!" 배너가 뜬다. 정문은 QuitGate 태그가 붙은 액터.
  * - 엘리베이터 층 선택 창을 열고 닫는다(OpenElevatorPanel · CloseElevatorPanel). 고른 층은 OnElevatorFloorSelected로 알린다.
  *   누가 엘리베이터를 잡고 있으면 SetElevatorLocked로 잠김 카드를 띄우고 층 버튼을 잠근다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
@@ -49,6 +50,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetCurrentFloor(int32 FloorIndex);
 
+	/** 사직서 알림: 처음 나타남 (예: "사직서가 2층 사무실에 나타났어요") */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowLetterAppeared(int32 FloorIndex);
+
 	/** 사직서 알림: 바닥에 떨어져 있음 */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ShowLetterOnFloor(int32 FloorIndex);
@@ -65,7 +70,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideLetterAlert();
 
-	/** 내 분노 게이지를 바꾼다. (0 ~ 100) */
+	/** 내 분노 게이지를 바꾼다. (0 ~ 100)
+	 *  사직서를 든 채로 100이 되는 순간이면 "퇴사 가능!" 배너를 띄우고 정문 위치 표시를 켠다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetAnger(int32 NewAnger);
 
@@ -131,7 +137,7 @@ public:
 	void HideInteractPrompt();
 
 	/** 내가 사직서를 들었는지에 따라 화면을 바꾼다.
-	 *  true:  몸통 박치기 잠김 · 구르기 칸 나타남 · 사직서 알림 "내가 들고 있어요" · 정문 위치 표시 켜짐
+	 *  true:  몸통 박치기 잠김 · 구르기 칸 나타남 · 사직서 알림 "내가 들고 있어요" · 분노 게이지가 100이면 정문 위치 표시 켜짐
 	 *  false: 몸통 박치기 다시 사용 · 구르기 칸 숨김 · 정문 위치 표시 꺼짐
 	 *         (놓은 뒤 사직서가 어디 있는지는 ShowLetterOnFloor / ShowLetterHolder로 따로 바꾼다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
@@ -258,6 +264,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText LetterBannerNotReadyText = FText::FromString(TEXT("분노 게이지를 100까지 채우고 정문으로!"));
 
+	/** 사직서를 든 채로 분노 게이지가 100이 된 순간 배너 제목. 아래 줄은 LetterBannerReadyText */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText QuitReadyBannerTitle = FText::FromString(TEXT("퇴사 가능!"));
+
+	/** 퇴사할 수 있는 분노 게이지. 이 값 이상 + 사직서 = 탈출 조건 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "1"))
+	int32 QuitAnger = 100;
+
 	/** 디자이너 미리보기: 사직서를 든 화면으로 보기. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	bool bPreviewHoldingLetter = false;
@@ -276,10 +290,13 @@ private:
 	/** true: 마우스 커서를 보이고 UI 클릭을 받는다. false: 커서를 숨기고 게임 조작으로 돌아간다. */
 	void SetCursorMode(bool bShowCursor);
 
+	/** 정문 위치 표시를 탈출 조건(사직서 + 분노 게이지 100)을 갖췄을 때만 켠다. */
+	void RefreshGateMarker();
+
 	/** 마지막으로 받은 남은 근무 시간(초). 게임 로그 시각을 찍을 때 쓴다. */
 	float LastRemainingSeconds = 0.f;
 
-	/** 마지막으로 받은 분노 게이지(0 ~ 100). 사직서 배너 아래 줄을 고를 때 쓴다. */
+	/** 마지막으로 받은 분노 게이지(0 ~ 100). 사직서 배너 아래 줄 · 정문 위치 표시를 정할 때 쓴다. */
 	int32 LastAnger = 0;
 
 	/** 지금 사직서를 든 화면인지. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */

@@ -69,9 +69,20 @@ void UQuitHUDWidget::SetCurrentFloor(int32 FloorIndex)
 	}
 }
 
+void UQuitHUDWidget::ShowLetterAppeared(int32 FloorIndex)
+{
+	// 엘리베이터 창 "사직서" 꼬리표에 쓰려고 기억해 둔다. (아래 네 함수도 같음)
+	bLetterWithMe = false;
+	SetLetterFloor(FloorIndex);
+
+	if (LetterAlertWidget)
+	{
+		LetterAlertWidget->ShowLetterAppeared(FloorIndex);
+	}
+}
+
 void UQuitHUDWidget::ShowLetterOnFloor(int32 FloorIndex)
 {
-	// 엘리베이터 창 "사직서" 꼬리표에 쓰려고 기억해 둔다. (아래 세 함수도 같음)
 	bLetterWithMe = false;
 	SetLetterFloor(FloorIndex);
 
@@ -118,12 +129,24 @@ void UQuitHUDWidget::HideLetterAlert()
 
 void UQuitHUDWidget::SetAnger(int32 NewAnger)
 {
-	// 사직서 배너 아래 줄을 고를 때 쓰려고 마지막 값을 기억해 둔다.
+	// 사직서를 든 채로 게이지가 막 100이 된 순간인지 (탈출 조건이 이제 막 갖춰짐)
+	const bool bJustReady = bHoldingLetter && LastAnger < QuitAnger && NewAnger >= QuitAnger;
+
+	// 사직서 배너 아래 줄 · 정문 위치 표시를 정할 때 쓰려고 마지막 값을 기억해 둔다.
 	LastAnger = NewAnger;
 
 	if (AngerWidget)
 	{
 		AngerWidget->SetAnger(NewAnger);
+	}
+
+	// 정문 위치 표시: 들고 있고 100이 됐으면 이제 켠다.
+	RefreshGateMarker();
+
+	// 막 갖춰졌으면 "퇴사 가능! · 분노 게이지 100 · 정문으로 달려요!" 배너. 디자이너 미리보기에서는 띄우지 않는다.
+	if (bJustReady && BannerWidget && !IsDesignTime())
+	{
+		BannerWidget->ShowBanner(QuitReadyBannerTitle, LetterBannerReadyText);
 	}
 }
 
@@ -293,11 +316,8 @@ void UQuitHUDWidget::SetHoldingLetter(bool bHolding)
 		bLetterWithMe = false;
 	}
 
-	// 정문 위치 표시: 사직서를 든 동안만 켠다. (들고 어디로 가야 하는지 알려 주려고)
-	if (GateMarker)
-	{
-		GateMarker->SetMarkerActive(bHolding);
-	}
+	// 정문 위치 표시: 사직서를 들었고 분노 게이지도 100일 때만 켠다. (못 나가는데 정문으로 보내지 않게)
+	RefreshGateMarker();
 
 	// 사직서를 막 들었으면 "사직서 획득!" 배너. 디자이너 미리보기에서는 띄우지 않는다.
 	if (bJustPickedUp && !IsDesignTime())
@@ -316,7 +336,7 @@ void UQuitHUDWidget::ShowLetterBanner()
 	if (BannerWidget)
 	{
 		// 분노 게이지가 이미 100이면 바로 정문으로, 아니면 게이지부터 채우라고 알려 준다.
-		const FText& Subtitle = (LastAnger >= 100) ? LetterBannerReadyText : LetterBannerNotReadyText;
+		const FText& Subtitle = (LastAnger >= QuitAnger) ? LetterBannerReadyText : LetterBannerNotReadyText;
 		BannerWidget->ShowBanner(LetterBannerTitle, Subtitle);
 	}
 }
@@ -414,4 +434,17 @@ void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
 	{
 		QuitHUD->SetGameInputMode();
 	}
+}
+
+void UQuitHUDWidget::RefreshGateMarker()
+{
+	if (!GateMarker)
+	{
+		return;
+	}
+
+	// 탈출 조건: 사직서를 들고 + 분노 게이지 100. 둘 다일 때만 정문으로 안내한다.
+	// 디자이너에서는 Preview Holding Letter만 켜도 보이게 게이지 조건을 뺀다.
+	const bool bCanQuit = bHoldingLetter && (LastAnger >= QuitAnger || IsDesignTime());
+	GateMarker->SetMarkerActive(bCanQuit);
 }
