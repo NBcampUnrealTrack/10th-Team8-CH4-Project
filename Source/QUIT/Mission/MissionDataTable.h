@@ -42,5 +42,9 @@ struct FMissionDataTable : public FTableRowBase
     /** Mash 진행도 감소 간격 */
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     float mashDecayInterval = 0.5f;
+
+    /** 미션에 시작 아이템 필요한지 여부 (체크 : 아이템 필요)*/
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Item")
+	bool bRequiresItem = false;
 	
 };
