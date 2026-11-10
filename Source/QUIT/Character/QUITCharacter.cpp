@@ -6,10 +6,15 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/RootMotionSource.h"
+#include "Animation/AnimMontage.h"
+#include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Net/UnrealNetwork.h"
 #include "DrawDebugHelpers.h"
 #include "Item/ItemPickup.h"
 
@@ -50,8 +55,20 @@ void AQUITCharacter::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 
-	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+	UpdateMaxWalkSpeed();
 	FirstPersonCamera->SetRelativeLocation(FVector(EyeForwardOffset, 0.f, EyeHeight));
+}
+
+/** 복제 변수 등록 */
+void AQUITCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AQUITCharacter, bIsStunned);
+	DOREPLIFETIME(AQUITCharacter, SpeedMultiplier);
+	DOREPLIFETIME(AQUITCharacter, bSkillsUnlocked);
+	DOREPLIFETIME(AQUITCharacter, bHasLetter);
+	DOREPLIFETIME(AQUITCharacter, bIsRolling);
 }
 
 // ===================== 입력 등록 =====================
@@ -102,6 +119,9 @@ void AQUITCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 	}
 
 	if (MenuAction) EIC->BindAction(MenuAction, ETriggerEvent::Started, this, &AQUITCharacter::HandleMenuPressed);
+
+	if (BodySlamAction) EIC->BindAction(BodySlamAction, ETriggerEvent::Started, this, &AQUITCharacter::HandleBodySlamPressed);
+	if (RollAction)     EIC->BindAction(RollAction, ETriggerEvent::Started, this, &AQUITCharacter::HandleRollPressed);
 }
 
 // ===================== 이동 · 시점 =====================
@@ -110,6 +130,7 @@ void AQUITCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 void AQUITCharacter::Move(const FInputActionValue& Value)
 {
 	if (!Controller) return;
+	if (bIsStunned) return; // 스턴 중엔 이동 입력 무시
 
 	const FVector2D Axis = Value.Get<FVector2D>();
 
@@ -127,6 +148,288 @@ void AQUITCharacter::Look(const FInputActionValue& Value)
 	const FVector2D Axis = Value.Get<FVector2D>();
 	AddControllerYawInput(Axis.X);
 	AddControllerPitchInput(Axis.Y);
+}
+
+// ===================== 스킬: 공통 =====================
+
+/** 스킬 사용 가능 설정 (서버) */
+void AQUITCharacter::SetSkillsUnlocked(bool bUnlocked)
+{
+	if (HasAuthority())
+	{
+		bSkillsUnlocked = bUnlocked;
+	}
+}
+
+/** 사직서 보유 설정 (서버) */
+void AQUITCharacter::SetHasLetter(bool bInHasLetter)
+{
+	if (HasAuthority())
+	{
+		bHasLetter = bInHasLetter;
+	}
+}
+
+/** 몸통 박치기 가능: 풀림 + 사직서 없음 + 스턴 · 구르기 아님 */
+bool AQUITCharacter::CanBodySlam() const
+{
+	return (bSkillsUnlocked || bDebugUnlockSkills) && !bHasLetter && !bIsStunned && !bIsRolling;
+}
+
+/** 구르기 가능: 풀림 + 사직서 있음 + 스턴 · 구르기 아님 */
+bool AQUITCharacter::CanRoll() const
+{
+	return (bSkillsUnlocked || bDebugUnlockSkills) && bHasLetter && !bIsStunned && !bIsRolling;
+}
+
+/** 대시: Duration 동안 Speed로 일정하게 슉 나감 (언리얼 Root Motion Source 사용) */
+void AQUITCharacter::Dash(const FVector& Direction, float Speed, float Duration)
+{
+	FVector Dir = Direction;
+	Dir.Z = 0.f;
+	if (!Dir.Normalize())
+	{
+		Dir = GetActorForwardVector();
+	}
+
+	// 일정한 힘(속도)을 일정 시간 동안 주는 루트 모션
+	// - 이 동안은 마찰 · 이동 키 입력이 끼어들지 않아서 항상 같은 거리를 나감
+	// - CharacterMovementComponent가 멀티플레이 예측 · 보정을 알아서 해 줌
+	TSharedPtr<FRootMotionSource_ConstantForce> DashForce = MakeShared<FRootMotionSource_ConstantForce>();
+	DashForce->InstanceName = TEXT("QUITDash");
+	DashForce->AccumulateMode = ERootMotionAccumulateMode::Override; // 기존 이동 속도를 덮어씀
+	DashForce->Priority = 5;
+	DashForce->Force = Dir * Speed;
+	DashForce->Duration = Duration;
+	DashForce->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate); // 높이는 중력대로
+
+	// 끝나면 속도를 기본 이동 속도로 잘라서 미끄러지지 않게
+	DashForce->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::ClampVelocity;
+	DashForce->FinishVelocityParams.ClampVelocity = RunSpeed;
+
+	GetCharacterMovement()->ApplyRootMotionSource(DashForce);
+}
+
+/** 테스트용: 스킬이 안 나간 이유 표시 */
+void AQUITCharacter::PrintSkillDebug(const FString& Message) const
+{
+	if (bDebugSkillLog && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Orange, Message);
+	}
+}
+
+/** 서버 → 모두: 몽타주 재생 (애니메이션 미정이라 비어 있으면 그냥 넘어감) */
+void AQUITCharacter::Multicast_PlayMontage_Implementation(UAnimMontage* Montage)
+{
+	if (Montage)
+	{
+		PlayAnimMontage(Montage);
+	}
+}
+
+// ===================== 스킬: 몸통 박치기 =====================
+
+/** 마우스 왼쪽 (내 컴퓨터) */
+void AQUITCharacter::HandleBodySlamPressed()
+{
+	if (!bSkillsUnlocked && !bDebugUnlockSkills) { PrintSkillDebug(TEXT("몸통 박치기: 잠김 (Debug Unlock Skills 체크 필요)")); return; }
+	if (bHasLetter) { PrintSkillDebug(TEXT("몸통 박치기: 사직서 들고 있음 → 사용 불가")); return; }
+	if (bIsStunned) { PrintSkillDebug(TEXT("몸통 박치기: 스턴 중")); return; }
+	if (bIsRolling) { PrintSkillDebug(TEXT("몸통 박치기: 구르는 중")); return; }
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - LocalLastBodySlamTime < BodySlamCooldown) { PrintSkillDebug(TEXT("몸통 박치기: 쿨타임")); return; }
+	LocalLastBodySlamTime = Now;
+
+	PrintSkillDebug(TEXT("몸통 박치기 발동"));
+
+	// 클라는 서버 응답을 기다리지 않고 먼저 대시 (반응이 바로 느껴지게)
+	// 호스트는 Server_BodySlam에서 대시하므로 여기서 하면 두 번 됨
+	if (!HasAuthority())
+	{
+		Dash(GetActorForwardVector(), BodySlamDashSpeed, BodySlamDashTime);
+	}
+
+	Server_BodySlam();
+}
+
+/** 서버: 몸통 박치기 */
+void AQUITCharacter::Server_BodySlam_Implementation()
+{
+	if (!CanBodySlam()) return;
+
+	// 쿨타임 재확인 (네트워크 지연 감안해 0.1초 여유)
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - ServerLastBodySlamTime < BodySlamCooldown - 0.1f) return;
+	ServerLastBodySlamTime = Now;
+
+	Dash(GetActorForwardVector(), BodySlamDashSpeed, BodySlamDashTime);
+	Multicast_PlayMontage(BodySlamMontage);
+
+	// 대시가 조금 진행된 뒤 판정
+	GetWorldTimerManager().SetTimer(BodySlamHitTimer, this, &AQUITCharacter::DoBodySlamHitCheck, BodySlamHitDelay, false);
+}
+
+/** 서버: 앞쪽에 있는 다른 캐릭터 판정 → 스턴 + 신호 */
+void AQUITCharacter::DoBodySlamHitCheck()
+{
+	if (bIsStunned) return; // 판정 전에 내가 스턴 맞았으면 취소
+
+	const FVector Start = GetActorLocation();
+	const FVector End = Start + GetActorForwardVector() * BodySlamRange;
+
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(this);
+
+	TArray<FHitResult> Hits;
+	GetWorld()->SweepMultiByObjectType(
+		Hits, Start, End, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(BodySlamRadius),
+		Params);
+
+	TSet<AQUITCharacter*> AlreadyHit; // 한 사람이 두 번 맞지 않게
+	for (const FHitResult& Hit : Hits)
+	{
+		AQUITCharacter* Victim = Cast<AQUITCharacter>(Hit.GetActor());
+		if (!Victim || AlreadyHit.Contains(Victim)) continue;
+		AlreadyHit.Add(Victim);
+
+		if (Victim->IsRolling()) continue; // 구르는 중이면 안 맞음
+		// TODO: 사직서를 새로 주운 사람 1초 무적이 정해지면 여기서 확인
+
+		Victim->ApplyStun(BodySlamStunDuration);
+		OnBodySlamHit.Broadcast(this, Victim);
+	}
+}
+
+// ===================== 스킬: 구르기 =====================
+
+/** Space (내 컴퓨터) */
+void AQUITCharacter::HandleRollPressed()
+{
+	if (!bSkillsUnlocked && !bDebugUnlockSkills) { PrintSkillDebug(TEXT("구르기: 잠김 (Debug Unlock Skills 체크 필요)")); return; }
+	if (!bHasLetter) { PrintSkillDebug(TEXT("구르기: 사직서 없음 → 사용 불가")); return; }
+	if (bIsStunned) { PrintSkillDebug(TEXT("구르기: 스턴 중")); return; }
+	if (bIsRolling) { PrintSkillDebug(TEXT("구르기: 이미 구르는 중")); return; }
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - LocalLastRollTime < RollCooldown) { PrintSkillDebug(TEXT("구르기: 쿨타임")); return; }
+	LocalLastRollTime = Now;
+
+	PrintSkillDebug(TEXT("구르기 발동"));
+
+	// 누르고 있는 이동 방향으로 구르기. 이동 키를 안 누르고 있으면 앞으로
+	FVector Dir = GetLastMovementInputVector();
+	Dir.Z = 0.f;
+	if (Dir.IsNearlyZero())
+	{
+		Dir = GetActorForwardVector();
+	}
+	Dir.Normalize();
+
+	if (!HasAuthority())
+	{
+		Dash(Dir, RollDashSpeed, RollDashTime); // 클라 먼저 반응
+	}
+
+	Server_Roll(Dir);
+}
+
+/** 서버: 구르기 */
+void AQUITCharacter::Server_Roll_Implementation(FVector_NetQuantizeNormal Direction)
+{
+	if (!CanRoll()) return;
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - ServerLastRollTime < RollCooldown - 0.1f) return;
+	ServerLastRollTime = Now;
+
+	Dash(Direction, RollDashSpeed, RollDashTime);
+	Multicast_PlayMontage(RollMontage);
+
+	bIsRolling = true;
+	GetWorldTimerManager().SetTimer(RollTimer, this, &AQUITCharacter::EndRoll, RollDuration, false);
+}
+
+/** 구르기 끝 (서버) */
+void AQUITCharacter::EndRoll()
+{
+	bIsRolling = false;
+}
+
+// ===================== 상태: 스턴 =====================
+
+/** 스턴 걸기 (서버) */
+void AQUITCharacter::ApplyStun(float Duration)
+{
+	if (!HasAuthority() || Duration <= 0.f) return;
+
+	// 이미 더 긴 스턴이 남아 있으면 짧은 스턴으로 덮어쓰지 않음
+	FTimerManager& TimerManager = GetWorldTimerManager();
+	if (TimerManager.IsTimerActive(StunTimer) && TimerManager.GetTimerRemaining(StunTimer) >= Duration)
+	{
+		return;
+	}
+
+	bIsStunned = true;
+	OnRep_IsStunned(); // 서버(호스트)는 OnRep이 자동으로 안 불리므로 직접 호출
+
+	TimerManager.SetTimer(StunTimer, this, &AQUITCharacter::EndStun, Duration, false);
+
+	OnStunned.Broadcast(this);
+}
+
+/** 스턴 끝 (서버) */
+void AQUITCharacter::EndStun()
+{
+	bIsStunned = false;
+	OnRep_IsStunned();
+}
+
+/** 스턴 상태 반영 (모든 컴퓨터) */
+void AQUITCharacter::OnRep_IsStunned()
+{
+	if (bIsStunned)
+	{
+		GetCharacterMovement()->StopMovementImmediately();
+	}
+	UpdateMaxWalkSpeed();
+	// 스턴 애니메이션은 애님 블루프린트에서 IsStunned()로 처리
+}
+
+// ===================== 상태: 이동 속도 버프 =====================
+
+/** 이동 속도 버프 · 디버프 (서버) */
+void AQUITCharacter::ApplySpeedBuff(float Multiplier, float Duration)
+{
+	if (!HasAuthority() || Multiplier <= 0.f || Duration <= 0.f) return;
+
+	SpeedMultiplier = Multiplier;
+	OnRep_SpeedMultiplier(); // 서버(호스트)는 직접 호출
+
+	// 같은 타이머에 다시 설정하면 이전 시간은 취소되고 새로 시작
+	GetWorldTimerManager().SetTimer(SpeedBuffTimer, this, &AQUITCharacter::EndSpeedBuff, Duration, false);
+}
+
+/** 속도 버프 끝 (서버) */
+void AQUITCharacter::EndSpeedBuff()
+{
+	SpeedMultiplier = 1.f;
+	OnRep_SpeedMultiplier();
+}
+
+/** 속도 배율 반영 (모든 컴퓨터) */
+void AQUITCharacter::OnRep_SpeedMultiplier()
+{
+	UpdateMaxWalkSpeed();
+}
+
+/** 실제 이동 속도 계산: 스턴이면 0, 아니면 기본 속도 × 배율 */
+void AQUITCharacter::UpdateMaxWalkSpeed()
+{
+	GetCharacterMovement()->MaxWalkSpeed = bIsStunned ? 0.f : RunSpeed * SpeedMultiplier;
 }
 
 // ===================== E: 상호작용 신호 + 줍기 =====================
@@ -164,6 +467,7 @@ AActor* AQUITCharacter::FindPickupTarget() const
 
 	FCollisionQueryParams Params;
 	Params.AddIgnoredActor(this); // 내 몸은 무시
+	Params.bTraceComplex = true;  // 충돌 모양이 없는 아이템 메시도 감지되도록 메시 모양 그대로 검사
 
 	// Multi: 통과(Overlap) 충돌인 아이템도 결과에 포함됨. 벽(Block)에 닿으면 거기서 멈춤
 	// 결과는 가까운 순서로 정렬되어 있음

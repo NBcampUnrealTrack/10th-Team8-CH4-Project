@@ -10,11 +10,12 @@
 class UCameraComponent;
 class UInputMappingContext;
 class UInputAction;
+class UAnimMontage;
 class AQUITCharacter;
 
 /**
- * 서버로 보내는 키 신호용 델리게이트 (E, Q, G)
- * @param Character  키를 누르거나 뗀 캐릭터
+ * 서버로 보내는 키 신호용 델리게이트 (E, Q, G), 스턴 신호
+ * @param Character  해당 캐릭터
  */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FQUITServerKeySignature, AQUITCharacter*, Character);
 
@@ -31,11 +32,20 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FQUITLocalKeySignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FQUITPickSignature, AQUITCharacter*, Character, AActor*, TargetActor);
 
 /**
+ * 몸통 박치기 명중 신호용 델리게이트 (서버)
+ * @param Attacker  몸통 박치기를 한 캐릭터
+ * @param Victim    맞은 캐릭터
+ */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FQUITBodySlamSignature, AQUITCharacter*, Attacker, AQUITCharacter*, Victim);
+
+/**
  * QUIT! 회사원(플레이어) 캐릭터
  * - 1인칭 카메라, 걷기 없이 항상 뛰는 속도로 이동
  * - 키 신호: E · Q · G는 서버에서, Tab · Esc는 내 컴퓨터에서 알려 줌 (기능은 각 파트에서 연결)
  * - E 줍기: 화면 가운데 아이템을 찾아서 서버로 줍기 요청 (사직서는 QTLetter 태그로 구분)
- * - 리슨 서버 멀티플레이 기준 (이동 · 회전은 CharacterMovementComponent가 자동 복제)
+ * - 스킬: 몸통 박치기(사직서 없는 사람), 구르기(사직서 든 사람). 일정한 속도로 슉 나가는 대시
+ * - 상태: 스턴, 이동 속도 버프 (서버에서 걸면 모든 컴퓨터에 복제)
+ * - 리슨 서버 멀티플레이 기준
  * - 담당: 종혁
  * ※ QUIT_API 는 프로젝트(모듈) 이름 + _API 로 맞출 것
  */
@@ -50,6 +60,78 @@ public:
 	 * - 1인칭 카메라 생성, 캡슐 크기, 회전 방식, 메시 위치, 기본 이동 속도 설정
 	 */
 	AQUITCharacter();
+
+	/** 네트워크로 복제할 변수 등록 (스턴, 속도 배율, 스킬 상태) */
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	// ===================== 스킬: 몸통 박치기 · 구르기 =====================
+
+	/**
+	 * 몸통 박치기 · 구르기 사용 가능 여부 설정 (서버에서만 동작)
+	 * - 사직서가 풀리는 시점에 true로 호출 (성은)
+	 * @param bUnlocked  true = 사용 가능
+	 */
+	UFUNCTION(BlueprintCallable, Category = "QUIT|Skill")
+	void SetSkillsUnlocked(bool bUnlocked);
+
+	/**
+	 * 사직서 보유 여부 설정 (서버에서만 동작)
+	 * - 사직서를 주우면 true, 떨어뜨리면 false로 호출 (성은)
+	 * - true면 구르기만, false면 몸통 박치기만 사용 가능
+	 * @param bInHasLetter  true = 사직서를 들고 있음
+	 */
+	UFUNCTION(BlueprintCallable, Category = "QUIT|Skill")
+	void SetHasLetter(bool bInHasLetter);
+
+	/** 사직서를 들고 있는지 (모든 컴퓨터에서 같은 값) */
+	UFUNCTION(BlueprintPure, Category = "QUIT|Skill")
+	bool HasLetter() const { return bHasLetter; }
+
+	/** 구르는 중인지 (모든 컴퓨터에서 같은 값. 구르기 애니메이션용) */
+	UFUNCTION(BlueprintPure, Category = "QUIT|Skill")
+	bool IsRolling() const { return bIsRolling; }
+
+	/**
+	 * 몸통 박치기에 누군가 맞은 순간 (서버에서 호출됨)
+	 * - 맞은 사람이 사직서를 들고 있으면 떨어뜨리기 처리 (성은)
+	 * - 맞은 사람의 스턴은 캐릭터가 이미 처리함
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "QUIT|Skill")
+	FQUITBodySlamSignature OnBodySlamHit;
+
+	// ===================== 상태: 스턴 · 이동 속도 (서버에서 호출) =====================
+
+	/**
+	 * 스턴 걸기 (서버에서만 동작)
+	 * - 스턴 중에는 이동 · 스킬 사용 불가
+	 * - 이미 스턴 중이면 남은 시간과 새 시간 중 더 긴 쪽 유지
+	 * - 사용: 몸통 박치기, 부장 잔소리 등
+	 * @param Duration  스턴 시간(초). 0 이하면 무시
+	 */
+	UFUNCTION(BlueprintCallable, Category = "QUIT|Status")
+	void ApplyStun(float Duration);
+
+	/** 지금 스턴 중인지 (모든 컴퓨터에서 같은 값) */
+	UFUNCTION(BlueprintPure, Category = "QUIT|Status")
+	bool IsStunned() const { return bIsStunned; }
+
+	/**
+	 * 이동 속도 버프 · 디버프 (서버에서만 동작)
+	 * - 이동 속도 = RunSpeed × Multiplier
+	 * - 버프 중에 다시 호출하면 새 배율로 바꾸고 시간도 새로 시작 (겹쳐서 쌓이지 않음)
+	 * - 사용: 커피 아이템 (호준)
+	 * @param Multiplier  속도 배율 (예: 1.5 = 50% 빠르게, 0.5 = 절반). 0 이하면 무시
+	 * @param Duration    지속 시간(초). 0 이하면 무시
+	 */
+	UFUNCTION(BlueprintCallable, Category = "QUIT|Status")
+	void ApplySpeedBuff(float Multiplier, float Duration);
+
+	/**
+	 * 스턴이 걸린 순간 (서버에서 호출됨)
+	 * - 꾹 누르기 미션 끊기 등에 사용 (민정)
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "QUIT|Status")
+	FQUITServerKeySignature OnStunned;
 
 	// ===================== 서버 키 신호 (서버에서만 호출됨) =====================
 
@@ -81,7 +163,7 @@ public:
 	/**
 	 * 일반 아이템 줍기 요청 (서버, 호준)
 	 * - E를 눌렀을 때 화면 가운데에 아이템(QTLetter 태그 없음)이 있으면 호출
-	 * - 서버에서 거리 확인까지 끝난 상태. 인벤토리에 넣을지(빈칸 여부 등)는 연결한 쪽에서 판단
+	 * - 서버에서 거리 확인까지 끝난 상태. 실제 줍기와 줍기 가능 여부는 연결한 쪽에서 처리
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "QUIT|Pickup")
 	FQUITPickSignature OnItemPickRequested;
@@ -89,7 +171,7 @@ public:
 	/**
 	 * 사직서 줍기 요청 (서버, 성은)
 	 * - E를 눌렀을 때 화면 가운데에 QTLetter 태그 액터가 있으면 server_try_pick_letter를 거쳐 호출
-	 * - 서버에서 거리 · 태그 확인까지 끝난 상태. 실제로 주울 수 있는지(이미 누가 들고 있는지 등)는 연결한 쪽에서 판단
+	 * - 서버에서 거리 · 태그 확인까지 끝난 상태. 실제 줍기와 줍기 가능 여부는 연결한 쪽에서 처리
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "QUIT|Pickup")
 	FQUITPickSignature OnLetterPickRequested;
@@ -142,6 +224,7 @@ protected:
 	 * WASD 이동 처리 (IA_Move, 누르는 동안 매 프레임)
 	 * @param Value  X = 좌우(D +, A -), Y = 앞뒤(W +, S -)
 	 * - 보는 방향의 좌우 회전만 기준으로 이동 (위를 봐도 바닥을 따라 이동)
+	 * - 스턴 중에는 무시
 	 */
 	void Move(const FInputActionValue& Value);
 
@@ -150,6 +233,91 @@ protected:
 	 * @param Value  X = 좌우 회전, Y = 위아래 회전
 	 */
 	void Look(const FInputActionValue& Value);
+
+	// ----- 스킬 처리 -----
+
+	/** 마우스 왼쪽 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청 */
+	void HandleBodySlamPressed();
+
+	/** Space 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청 */
+	void HandleRollPressed();
+
+	/** 몸통 박치기를 쓸 수 있는 상태인지 (풀림 + 사직서 없음 + 스턴 · 구르기 아님) */
+	bool CanBodySlam() const;
+
+	/** 구르기를 쓸 수 있는 상태인지 (풀림 + 사직서 있음 + 스턴 · 구르기 아님) */
+	bool CanRoll() const;
+
+	/**
+	 * 대시 (서버 · 내 컴퓨터 둘 다 호출해서 반응을 빠르게)
+	 * - Duration 동안 Direction 쪽으로 Speed 속도를 고정해서 일정하게 나감 (마찰 · 이동 키 무시)
+	 * - 끝나면 속도를 기본 이동 속도로 줄여서 미끄러지지 않음
+	 * - 거리 ≈ Speed × Duration
+	 * @param Direction  대시 방향 (높이는 무시)
+	 * @param Speed      대시 속도
+	 * @param Duration   대시 시간(초)
+	 */
+	void Dash(const FVector& Direction, float Speed, float Duration);
+
+	/**
+	 * 스킬이 왜 안 나갔는지 화면에 표시 (bDebugSkillLog 켰을 때만, 내 컴퓨터)
+	 * @param Message  표시할 내용
+	 */
+	void PrintSkillDebug(const FString& Message) const;
+
+	/**
+	 * [클라 → 서버] 몸통 박치기
+	 * - 서버에서 다시 조건 · 쿨타임 확인 후 대시, 잠시 뒤 명중 판정
+	 */
+	UFUNCTION(Server, Reliable)
+	void Server_BodySlam();
+
+	/**
+	 * [클라 → 서버] 구르기
+	 * @param Direction  구를 방향 (내 컴퓨터에서 누르고 있던 이동 방향)
+	 */
+	UFUNCTION(Server, Reliable)
+	void Server_Roll(FVector_NetQuantizeNormal Direction);
+
+	/**
+	 * [서버 → 모두] 애니메이션 몽타주 재생
+	 * @param Montage  재생할 몽타주 (비어 있으면 아무것도 안 함)
+	 */
+	UFUNCTION(NetMulticast, Unreliable)
+	void Multicast_PlayMontage(UAnimMontage* Montage);
+
+	/**
+	 * 몸통 박치기 명중 판정 (서버)
+	 * - 앞쪽 범위 안의 다른 캐릭터에게 스턴, OnBodySlamHit 신호
+	 * - 구르는 중인 사람은 안 맞음
+	 */
+	void DoBodySlamHitCheck();
+
+	/** 구르기 끝 (서버, 타이머) */
+	void EndRoll();
+
+	// ----- 상태 처리 -----
+
+	/** 스턴 끝 (서버, 타이머) */
+	void EndStun();
+
+	/** 속도 버프 끝 (서버, 타이머) */
+	void EndSpeedBuff();
+
+	/**
+	 * 현재 상태에 맞게 실제 이동 속도(MaxWalkSpeed) 계산
+	 * - 스턴: 0, 아니면 RunSpeed × SpeedMultiplier
+	 * - 서버 · 클라 모두 같은 값이 되도록 복제 후 각자 호출
+	 */
+	void UpdateMaxWalkSpeed();
+
+	/** 스턴 상태가 클라에 복제됐을 때 (서버 · 호스트는 직접 호출) */
+	UFUNCTION()
+	void OnRep_IsStunned();
+
+	/** 속도 배율이 클라에 복제됐을 때 (서버 · 호스트는 직접 호출) */
+	UFUNCTION()
+	void OnRep_SpeedMultiplier();
 
 	// ----- 키 입력 처리 (내 컴퓨터) -----
 
@@ -227,9 +395,115 @@ private:
 	UPROPERTY(EditAnywhere, Category = "QUIT|Camera")
 	float EyeForwardOffset = 10.f;
 
-	/** 이동 속도. 걷기 없이 항상 이 속도 (Shift 달리기 없음) */
+	/** 기본 이동 속도. 걷기 없이 항상 이 속도 (Shift 달리기 없음) */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Move")
 	float RunSpeed = 600.f;
+
+	// ----- 몸통 박치기 설정 -----
+
+	/** 몸통 박치기 쿨타임(초) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamCooldown = 1.5f;
+
+	/** 몸통 박치기 대시 속도 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamDashSpeed = 1500.f;
+
+	/** 몸통 박치기 대시 시간(초). 거리 ≈ 속도 × 시간 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamDashTime = 0.15f;
+
+	/** 대시 시작 후 명중 판정까지 시간(초) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamHitDelay = 0.1f;
+
+	/** 명중 판정 거리 (캐릭터 앞쪽) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamRange = 120.f;
+
+	/** 명중 판정 굵기 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamRadius = 60.f;
+
+	/** 맞은 사람 스턴 시간(초) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	float BodySlamStunDuration = 1.0f;
+
+	/** 몸통 박치기 애니메이션 몽타주 (나중에 지정. 비어 있으면 재생 안 함) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	TObjectPtr<UAnimMontage> BodySlamMontage;
+
+	// ----- 구르기 설정 -----
+
+	/** 구르기 쿨타임(초) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
+	float RollCooldown = 2.0f;
+
+	/** 구르기 대시 속도 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
+	float RollDashSpeed = 1500.f;
+
+	/** 구르기 대시 시간(초). 몸통 박치기보다 조금 길게. 거리 ≈ 속도 × 시간 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
+	float RollDashTime = 0.25f;
+
+	/** 구르기 무적 시간(초). 이 동안 몸통 박치기에 안 맞음 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
+	float RollDuration = 0.4f;
+
+	/** 구르기 애니메이션 몽타주 (나중에 지정. 비어 있으면 재생 안 함) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
+	TObjectPtr<UAnimMontage> RollMontage;
+
+	/** 테스트용: 체크하면 SetSkillsUnlocked 호출 없이도 스킬 사용 가능 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill")
+	bool bDebugUnlockSkills = false;
+
+	/** 테스트용: 체크하면 스킬이 안 나간 이유를 화면에 표시 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill")
+	bool bDebugSkillLog = false;
+
+	// ----- 스킬 상태 -----
+
+	/** 스킬 사용 가능 여부 (서버가 바꾸고 모두에게 복제) */
+	UPROPERTY(Replicated)
+	bool bSkillsUnlocked = false;
+
+	/** 사직서 보유 여부 (서버가 바꾸고 모두에게 복제) */
+	UPROPERTY(Replicated)
+	bool bHasLetter = false;
+
+	/** 구르는 중인지 (서버가 바꾸고 모두에게 복제) */
+	UPROPERTY(Replicated)
+	bool bIsRolling = false;
+
+	/** 쿨타임 기록: 내 컴퓨터용 (즉시 반응) / 서버용 (진짜 판정)을 따로 둠 */
+	float LocalLastBodySlamTime = -100.f;
+	float ServerLastBodySlamTime = -100.f;
+	float LocalLastRollTime = -100.f;
+	float ServerLastRollTime = -100.f;
+
+	/** 몸통 박치기 명중 판정 타이머 (서버) */
+	FTimerHandle BodySlamHitTimer;
+
+	/** 구르기 종료 타이머 (서버) */
+	FTimerHandle RollTimer;
+
+	// ----- 상태 (복제) -----
+
+	/** 스턴 중인지 (서버가 바꾸고 모두에게 복제) */
+	UPROPERTY(ReplicatedUsing = OnRep_IsStunned)
+	bool bIsStunned = false;
+
+	/** 이동 속도 배율. 기본 1 (서버가 바꾸고 모두에게 복제) */
+	UPROPERTY(ReplicatedUsing = OnRep_SpeedMultiplier)
+	float SpeedMultiplier = 1.f;
+
+	/** 스턴 종료 타이머 (서버) */
+	FTimerHandle StunTimer;
+
+	/** 속도 버프 종료 타이머 (서버) */
+	FTimerHandle SpeedBuffTimer;
 
 	// ----- 줍기 설정 -----
 
@@ -281,4 +555,12 @@ private:
 	/** 메뉴 (IA_Menu, bool, Esc) */
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> MenuAction;
+
+	/** 몸통 박치기 (IA_BodySlam, bool, 마우스 왼쪽) */
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> BodySlamAction;
+
+	/** 구르기 (IA_Roll, bool, Space) */
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> RollAction;
 };
