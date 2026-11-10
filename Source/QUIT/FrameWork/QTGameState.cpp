@@ -165,6 +165,19 @@ void AQTGameState::on_rep_letter_released()
 	}
 }
 
+void AQTGameState::on_rep_letter_holder()
+{
+	if (cached_letter_holder == letter_holder)
+	{
+		return;
+	}
+
+	/** 이전 보유자를 알린 뒤 새 보유자를 로컬에 기억함 **/
+	AQTPlayerState* old_holder = cached_letter_holder;
+	cached_letter_holder = letter_holder;
+	on_letter_holder_changed.Broadcast(old_holder, letter_holder);
+}
+
 void AQTGameState::try_broadcast_match_ended()
 {
 	/** 상태와 결과는 복제 순서가 다를 수 있으므로 둘 다 확인함 **/
@@ -191,10 +204,10 @@ void AQTGameState::auth_set_letter_held(AQTPlayerState* in_holder)
 
 	letter_holder = in_holder;
 	letter_state = EQTLetterState::Held;
+	on_rep_letter_holder();
 }
 
 AQTPlayerState* AQTGameState::get_letter_holder() const
 {
 	return letter_holder;
 }
-

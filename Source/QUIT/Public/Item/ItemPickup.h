@@ -3,10 +3,13 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Engine/StreamableManager.h"
+/** 사직서 이벤트 연결 재시도 타이머에 사용 (추가) **/
+#include "TimerManager.h"
 #include "ItemPickup.generated.h"
 
 class UItemDefinition;
 class UStaticMeshComponent;
+class AQTPlayerState;
 
 /**  아이템 부모 액터 */
 UCLASS(Blueprintable)
@@ -64,9 +67,29 @@ private:
 	/** WorldMesh를 비동기로 로드해서 Mesh에 적용 */
 	void ApplyMesh();
 
+	/** 사직서 데이터인지 확인함 (추가) **/
+	bool is_resignation_item() const;
+
+	/** 서버·클라에서 사직서 풀림 알림을 연결하고 현재 상태를 확인함 (추가) **/
+	void try_bind_letter_release();
+
+	/** 서버·클라에서 사직서가 풀렸을 때 표시 상태를 갱신함 (추가) **/
+	UFUNCTION()
+	void on_letter_released();
+
+	/** 보유자가 바뀌면 사직서의 표시 상태를 다시 확인함 (추가) **/
+	UFUNCTION()
+	void on_letter_holder_changed(AQTPlayerState* in_old_holder, AQTPlayerState* in_new_holder);
+
+	/** 서버·클라에서 사직서 풀림 상태에 맞춰 표시와 Line Trace 충돌을 설정함 (추가) **/
+	void refresh_letter_visibility();
+
 	/** 같은 프레임에 겹침 이벤트가 두 번 들어와도 획득이 한 번만 처리되도록 막는 플래그 */
 	bool bPickedUp = false;
 
 	/** 비동기 로드 핸들. 액터가 살아있는 동안 로드된 에셋을 유지 */
 	TSharedPtr<FStreamableHandle> MeshHandle;
+
+	/** GameState가 아직 준비되지 않았을 때 사직서 이벤트 연결을 재시도하는 타이머 (추가) **/
+	FTimerHandle letter_release_bind_timer;
 };

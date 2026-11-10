@@ -1,6 +1,7 @@
 ﻿#include "QTGameMode.h"
 
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "QTGameState.h"
 #include "QTPlayerState.h"
@@ -24,6 +25,23 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 		UE_LOG(LogTemp, Warning, TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다.")
 		);
 		return;
+	}
+
+	/** 호스트여부와 플레이어 아이디 **/
+	AQTPlayerState* qt_player_state = NewPlayer
+		? NewPlayer->GetPlayerState<AQTPlayerState>()
+		: nullptr;
+
+	if (qt_player_state)
+	{
+		UE_LOG(LogTemp, Log, TEXT("!! 플레이어 ID: %d / %s"),
+			qt_player_state->GetPlayerId(),
+			NewPlayer->IsLocalController() ? TEXT("호스트") : TEXT("클라이언트")
+		);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 입장한 플레이어의 QTPlayerState를 아직 찾지 못했습니다."));
 	}
 
 	UE_LOG(LogTemp, Log, TEXT("!! 플레이어 입장. 현재 인원: %d명"), qt_game_state->PlayerArray.Num());
@@ -147,7 +165,7 @@ void AQTGameMode::check_match_timer()
 			UE_LOG(
 				LogTemp,
 				Log,
-				TEXT("!! 사직서 풀림. 상태: AtSpawn (사직서 외형은 아직 연결되지 않음)")
+				TEXT("!! 사직서 풀림. 상태: AtSpawn")
 			);
 		}
 

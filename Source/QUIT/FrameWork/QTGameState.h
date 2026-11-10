@@ -40,6 +40,15 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 /** 서버·클라에서 사직서가 처음 풀렸을 때 **/
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FQTOnLetterReleased);
 
+/** 서버·클라에서 사직서 보유자가 변경되었을 때 **/
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
+	FQTOnLetterHolderChanged,
+	AQTPlayerState*,
+	in_old_holder,
+	AQTPlayerState*,
+	in_new_holder
+);
+
 /** 복제된 매치 상태·시간·결과를 제공 **/
 UCLASS()
 class QUIT_API AQTGameState : public AGameStateBase
@@ -66,6 +75,10 @@ public:
 	/** 서버·클라에서 사직서가 처음 풀렸을 때 발생함 **/
 	UPROPERTY(BlueprintAssignable, Category = "QT|Event")
 	FQTOnLetterReleased on_letter_released;
+
+	/** **공유용** [UI] 서버·클라에서 사직서 보유자가 바뀌면 이전·새 보유자를 알림 **/
+	UPROPERTY(BlueprintAssignable, Category = "QT|Event")
+	FQTOnLetterHolderChanged on_letter_holder_changed;
 
 	/** 매치 상태·시각·결과를 복제 **/
 	virtual void GetLifetimeReplicatedProps(
@@ -124,12 +137,6 @@ public:
 	/** PlayerState의 최초 퇴사 가능 상태 노티 **/
 	void notify_quit_ready(AQTPlayerState* in_player);
 
-
-
-
-
-
-
 protected:
 	/** 서버·클라에서 매치 상태 변경을 알리고, 결과 준비 여부 **/
 	UFUNCTION()
@@ -142,6 +149,10 @@ protected:
 	/** 서버·클라에서 사직서 풀림 상태가 복제되면 알림 **/
 	UFUNCTION()
 	void on_rep_letter_released();
+
+	/** 서버·클라에서 사직서 보유자 복제 또는 서버 변경 후 이전·새 보유자를 알림 **/
+	UFUNCTION()
+	void on_rep_letter_holder();
 
 	/** 서버·클라에서 종료 상태와 확정 결과가 모두 준비되면 한 번 노티 **/
 	void try_broadcast_match_ended();
@@ -171,9 +182,13 @@ protected:
 	EQTLetterState letter_state = EQTLetterState::Locked;
 
 	/** 서버가 변경, 클라이언트에 복제하는 사직서 !!!!보유자!!!! **/
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = on_rep_letter_holder)
 	TObjectPtr<AQTPlayerState> letter_holder = nullptr;
 
 	/** 종료 이벤트를 현재 실행 중인 서버·클라에 이미 전달했는지 나타냄 **/
 	bool match_ended_notified = false;
+
+	/** 서버·클라 로컬에서 이전에 알린 보유자를 기억하며 복제하지 않음 **/
+	UPROPERTY(Transient)
+	TObjectPtr<AQTPlayerState> cached_letter_holder = nullptr;
 };
