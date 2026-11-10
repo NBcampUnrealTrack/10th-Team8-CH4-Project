@@ -6,9 +6,14 @@
 namespace
 {
 	// 층 번호를 글자로 바꾼다. (0 → "지하 1층", 2 → "2층")
+	// 몇 층인지 모르면(-1) 빈 글자를 돌려준다. 부르는 쪽에서 층 글자를 빼고 문장을 만든다.
 	FString FloorToString(int32 FloorIndex)
 	{
-		return FloorIndex <= 0 ? FString(TEXT("지하 1층")) : FString::Printf(TEXT("%d층"), FloorIndex);
+		if (FloorIndex < 0)
+		{
+			return FString();
+		}
+		return FloorIndex == 0 ? FString(TEXT("지하 1층")) : FString::Printf(TEXT("%d층"), FloorIndex);
 	}
 
 	// 이름 뒤에 붙일 조사를 고른다. 마지막 글자에 받침이 있으면 "이", 없으면 "가"
@@ -43,15 +48,34 @@ void UQuitLetterAlertWidget::NativeOnInitialized()
 	HideWidget();
 }
 
+void UQuitLetterAlertWidget::ShowLetterAppeared(int32 FloorIndex)
+{
+	// 층을 알면 "사직서가 2층 사무실에 나타났어요", 모르면 "사직서가 나타났어요"
+	const FString Message = FloorIndex >= 0
+		? FString::Printf(TEXT("사직서가 %s %s에 나타났어요"), *FloorToString(FloorIndex), *AppearPlace.ToString())
+		: FString(TEXT("사직서가 나타났어요"));
+	ApplyAlert(Message, false);
+}
+
 void UQuitLetterAlertWidget::ShowLetterOnFloor(int32 FloorIndex)
 {
-	ApplyAlert(FString::Printf(TEXT("사직서가 %s 바닥에 떨어져 있어요"), *FloorToString(FloorIndex)), false);
+	const FString Message = FloorIndex >= 0
+		? FString::Printf(TEXT("사직서가 %s 바닥에 떨어져 있어요"), *FloorToString(FloorIndex))
+		: FString(TEXT("사직서가 바닥에 떨어져 있어요"));
+	ApplyAlert(Message, false);
 }
 
 void UQuitLetterAlertWidget::ShowLetterHolder(const FText& HolderName, int32 FloorIndex)
 {
 	const FString Name = HolderName.ToString();
-	ApplyAlert(FString::Printf(TEXT("사직서 · %s%s 들고 있음 · %s"), *Name, *SubjectParticle(Name), *FloorToString(FloorIndex)), false);
+	FString Message = FString::Printf(TEXT("사직서 · %s%s 들고 있음"), *Name, *SubjectParticle(Name));
+
+	// 층을 알 때만 " · 2층"을 붙인다.
+	if (FloorIndex >= 0)
+	{
+		Message += FString::Printf(TEXT(" · %s"), *FloorToString(FloorIndex));
+	}
+	ApplyAlert(Message, false);
 }
 
 void UQuitLetterAlertWidget::ShowMyLetter()

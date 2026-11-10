@@ -7,6 +7,7 @@
 #include "UI/QuitGameLogRowWidget.h"        // EQuitLogType을 쓰려고
 #include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
 #include "UI/QuitInteractPromptWidget.h"    // EQuitPromptKind를 쓰려고
+#include "UI/QuitElevatorWidget.h"          // FOnQuitFloorSelected를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -19,12 +20,20 @@ class UQuitSkillSlotWidget;
 class UQuitIdCardWidget;
 class UQuitGameLogWidget;
 class UQuitPostItWidget;
+class UQuitBannerWidget;
+class UQuitGateMarkerWidget;
 class UTexture2D;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
  * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증, 게임 로그, 포스트잇, 상호작용 안내를 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
+ * - 사직서를 들었는지(SetHoldingLetter)에 따라 화면 상태가 바뀐다. (평소: 몸통 박치기만 / 든 동안: 몸통 박치기 잠김 + 구르기)
+ * - 사직서를 막 들었을 때(false → true)는 "사직서 획득!" 배너가 저절로 뜬다.
+ * - 탈출 조건은 분노 게이지 100 + 사직서. 사직서는 게이지와 상관없이 들 수 있지만, 정문 위치 표시("1층 정문 32m")는
+ *   둘 다 갖췄을 때만 켜진다. 든 채로 게이지가 100이 되는 순간에는 "퇴사 가능!" 배너가 뜬다. 정문은 QuitGate 태그가 붙은 액터.
+ * - 엘리베이터 층 선택 창을 열고 닫는다(OpenElevatorPanel · CloseElevatorPanel). 고른 층은 OnElevatorFloorSelected로 알린다.
+ *   누가 엘리베이터를 잡고 있으면 SetElevatorLocked로 잠김 카드를 띄우고 층 버튼을 잠근다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -37,9 +46,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRemainingTime(float RemainingSeconds);
 
-	/** 현재 층을 바꾼다. */
+	/** 현재 층을 바꾼다. (엘리베이터 창의 "현재 층"도 이 값으로 표시한다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetCurrentFloor(int32 FloorIndex);
+
+	/** 사직서 알림: 처음 나타남 (예: "사직서가 2층 사무실에 나타났어요") */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowLetterAppeared(int32 FloorIndex);
 
 	/** 사직서 알림: 바닥에 떨어져 있음 */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
@@ -57,7 +70,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideLetterAlert();
 
-	/** 내 분노 게이지를 바꾼다. (0 ~ 100) */
+	/** 내 분노 게이지를 바꾼다. (0 ~ 100)
+	 *  사직서를 든 채로 100이 되는 순간이면 "퇴사 가능!" 배너를 띄우고 정문 위치 표시를 켠다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetAnger(int32 NewAnger);
 
@@ -122,7 +136,62 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideInteractPrompt();
 
+	/** 내가 사직서를 들었는지에 따라 화면을 바꾼다.
+	 *  true:  몸통 박치기 잠김 · 구르기 칸 나타남 · 사직서 알림 "내가 들고 있어요" · 분노 게이지가 100이면 정문 위치 표시 켜짐
+	 *  false: 몸통 박치기 다시 사용 · 구르기 칸 숨김 · 정문 위치 표시 꺼짐
+	 *         (놓은 뒤 사직서가 어디 있는지는 ShowLetterOnFloor / ShowLetterHolder로 따로 바꾼다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetHoldingLetter(bool bHolding);
+
+	/** 지금 사직서를 든 화면이면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsHoldingLetter() const;
+
+	/** "사직서 획득!" 배너를 띄운다. 아래 줄은 마지막으로 받은 분노 게이지로 고른다.
+	 *  (100이면 LetterBannerReadyText, 아니면 LetterBannerNotReadyText)
+	 *  SetHoldingLetter(true)로 사직서를 막 들었을 때 저절로 불리니까, 보통은 따로 부를 일이 없다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowLetterBanner();
+
+	/** 엘리베이터 창에서 층을 고르면 방송된다. (0 = B1, 1 = 1층, 2 = 2층, 3 = 3층) 창은 저절로 닫힌다.
+	 *  텔레포트하는 쪽(엘리베이터 담당)에서 바인딩한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitFloorSelected OnElevatorFloorSelected;
+
+	/** 엘리베이터 층 선택 창을 연다. 마우스 커서가 보이고 층을 클릭할 수 있다. (트리거 박스에 들어갈 때)
+	 *  "현재 층"은 SetCurrentFloor로, "사직서"는 ShowLetter… 함수들로 받은 층을 HUD가 기억해 두었다가 보여 준다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void OpenElevatorPanel();
+
+	/** 엘리베이터 층 선택 창을 닫는다. 커서를 숨기고 게임 조작으로 돌아간다. (트리거 박스에서 나갈 때) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void CloseElevatorPanel();
+
+	/** 엘리베이터 창이 열려 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsElevatorPanelOpen() const;
+
+	/** 엘리베이터를 다른 사람이 잡고 있을 때 부른다. (꾹 누르기 미션 "오래 잡아두기")
+	 *  창에 "깃충돌러가 엘리베이터를 잡고 있어요 · 4초" 카드가 뜨고 층 버튼이 잠긴다. Seconds가 지나면 저절로 풀린다.
+	 *  창이 닫혀 있어도 기억해 뒀다가 열 때 남은 초로 보여 준다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetElevatorLocked(const FText& HolderName, float Seconds);
+
+	/** 엘리베이터 잠김을 바로 푼다. (잡고 있던 사람이 중간에 손을 뗐을 때) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ClearElevatorLock();
+
+	/** 엘리베이터가 지금 잠겨 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsElevatorLocked() const;
+
 protected:
+	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트를 연결한다. */
+	virtual void NativeOnInitialized() override;
+
+	/** 디자이너와 게임 둘 다에서 불린다. 디자이너에서는 미리보기 상태를, 게임에서는 기억해 둔 상태를 칠한다. */
+	virtual void NativePreConstruct() override;
+
 	/** 남은 근무 시간 칸 (WBP_HUD 안 이름: TimerWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitTimerWidget> TimerWidget;
@@ -171,7 +240,74 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitInteractPromptWidget> InteractWidget;
 
+	/** 화면 가운데 위쪽 큰 알림 (WBP_HUD 안 이름: BannerWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitBannerWidget> BannerWidget;
+
+	/** 정문 위치 표시. 화면 전체를 덮는다. (WBP_HUD 안 이름: GateMarker) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitGateMarkerWidget> GateMarker;
+
+	/** 엘리베이터 층 선택 창. 평소엔 숨어 있다. (WBP_HUD 안 이름: ElevatorWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitElevatorWidget> ElevatorWidget;
+
+	/** 사직서 배너 제목 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText LetterBannerTitle = FText::FromString(TEXT("사직서 획득!"));
+
+	/** 사직서 배너 아래 줄: 분노 게이지가 이미 100일 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText LetterBannerReadyText = FText::FromString(TEXT("분노 게이지 100 · 정문으로 달려요!"));
+
+	/** 사직서 배너 아래 줄: 분노 게이지가 아직 100이 아닐 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText LetterBannerNotReadyText = FText::FromString(TEXT("분노 게이지를 100까지 채우고 정문으로!"));
+
+	/** 사직서를 든 채로 분노 게이지가 100이 된 순간 배너 제목. 아래 줄은 LetterBannerReadyText */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText QuitReadyBannerTitle = FText::FromString(TEXT("퇴사 가능!"));
+
+	/** 퇴사할 수 있는 분노 게이지. 이 값 이상 + 사직서 = 탈출 조건 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "1"))
+	int32 QuitAnger = 100;
+
+	/** 디자이너 미리보기: 사직서를 든 화면으로 보기. 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewHoldingLetter = false;
+
 private:
+	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 OnElevatorFloorSelected로 알린다. */
+	UFUNCTION()
+	void HandleElevatorFloorSelected(int32 FloorIndex);
+
+	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
+	void SetLetterFloor(int32 FloorIndex);
+
+	/** 엘리베이터 창이 열려 있으면 지금 층 · 사직서 층 표시를 다시 넣는다. (닫혀 있으면 열 때 넣는다) */
+	void RefreshElevatorFloors();
+
+	/** true: 마우스 커서를 보이고 UI 클릭을 받는다. false: 커서를 숨기고 게임 조작으로 돌아간다. */
+	void SetCursorMode(bool bShowCursor);
+
+	/** 정문 위치 표시를 탈출 조건(사직서 + 분노 게이지 100)을 갖췄을 때만 켠다. */
+	void RefreshGateMarker();
+
 	/** 마지막으로 받은 남은 근무 시간(초). 게임 로그 시각을 찍을 때 쓴다. */
 	float LastRemainingSeconds = 0.f;
+
+	/** 마지막으로 받은 분노 게이지(0 ~ 100). 사직서 배너 아래 줄 · 정문 위치 표시를 정할 때 쓴다. */
+	int32 LastAnger = 0;
+
+	/** 지금 사직서를 든 화면인지. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */
+	bool bHoldingLetter = false;
+
+	/** 지금 층. SetCurrentFloor로 받은 값 (-1 = 아직 모름) */
+	int32 CurrentFloor = INDEX_NONE;
+
+	/** 사직서가 있는 층. ShowLetter… 함수들로 받은 값 (-1 = 모름 · 아직 없음) */
+	int32 LetterFloor = INDEX_NONE;
+
+	/** 사직서를 내가 들고 있는지. 들고 있으면 내가 층을 옮길 때 사직서 층도 같이 바뀐다. */
+	bool bLetterWithMe = false;
 };
