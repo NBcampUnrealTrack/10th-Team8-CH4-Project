@@ -14,6 +14,7 @@
 #include "UI/QuitBannerWidget.h"
 #include "UI/QuitGateMarkerWidget.h"
 #include "UI/QuitElevatorWidget.h"
+#include "UI/QuitElevatorTransitionWidget.h"
 #include "UI/QuitHUD.h"
 #include "GameFramework/PlayerController.h"
 
@@ -38,6 +39,13 @@ void UQuitHUDWidget::NativeOnInitialized()
 	{
 		ElevatorWidget->OnFloorSelected.AddDynamic(this, &UQuitHUDWidget::HandleElevatorFloorSelected);
 	}
+
+	// 이동 연출에서 화면이 다 어두워지면 HandleElevatorScreenDark가 불리게 연결한다.
+	// (C++ 전용 델리게이트라 AddDynamic 대신 BindUObject. UFUNCTION이 아니어도 된다)
+	if (ElevatorTransition)
+	{
+		ElevatorTransition->OnScreenDark.BindUObject(this, &UQuitHUDWidget::HandleElevatorScreenDark);
+	}
 }
 
 void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
@@ -53,6 +61,13 @@ void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
 
 void UQuitHUDWidget::SetCurrentFloor(int32 FloorIndex)
 {
+	// 엘리베이터로 이동하던 중에 층이 바뀌었으면 = 도착. 밝아지면서 도착 층 카드를 보여 준다.
+	// (텔레포트가 어떤 방식이든 캐릭터가 옮겨지면 HUD 매니저가 층을 다시 계산해서 여기를 부른다)
+	if (FloorIndex != CurrentFloor && ElevatorTransition && ElevatorTransition->IsMoving())
+	{
+		ElevatorTransition->NotifyArrived(FloorIndex);
+	}
+
 	// 엘리베이터 창 "현재 층"에 쓰려고 기억해 둔다.
 	CurrentFloor = FloorIndex;
 
@@ -348,6 +363,19 @@ void UQuitHUDWidget::OpenElevatorPanel()
 		return;
 	}
 
+	// 이동 중에는 열지 않는다. 도착한 자리가 그 층 엘리베이터 트리거 안이어도
+	// 어두운 화면 위로 창 · 커서가 다시 튀어나오지 않게.
+	if (ElevatorTransition && ElevatorTransition->IsMoving())
+	{
+		return;
+	}
+
+	// 도착 카드가 아직 떠 있으면 지운다. 창에 현재 층(금색)이 나오니까, 카드가 창 위를 가릴 이유가 없다.
+	if (ElevatorTransition)
+	{
+		ElevatorTransition->HideArrival();
+	}
+
 	// 기억해 둔 지금 층 · 사직서 층을 넣고 연다.
 	ElevatorWidget->SetFloors(CurrentFloor, LetterFloor);
 	ElevatorWidget->OpenPanel();
@@ -397,8 +425,35 @@ bool UQuitHUDWidget::IsElevatorLocked() const
 
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
-	// 고르면 창은 닫고(커서도 숨김), 텔레포트하는 쪽에 몇 층인지 알린다.
+	// 고르면 창은 닫고(커서도 숨김)
 	CloseElevatorPanel();
+
+	// 연출 위젯이 없으면 기다릴 것 없이 바로 알린다.
+	if (!ElevatorTransition)
+	{
+		OnElevatorFloorSelected.Broadcast(FloorIndex);
+		return;
+	}
+
+	// 고른 층은 기억해 두고 게임 화면을 어둡게 한다.
+	// 다 어두워지면 HandleElevatorScreenDark에서 알린다. → 텔레포트하는 쪽이 받자마자 옮겨도 순간이동이 안 보인다.
+	PendingElevatorFloor = FloorIndex;
+	ElevatorTransition->StartMove();
+}
+
+void UQuitHUDWidget::HandleElevatorScreenDark()
+{
+	// 엘리베이터에서 고른 층이 없으면(다른 곳에서 StartMove만 부른 경우) 알릴 것도 없다.
+	if (PendingElevatorFloor == INDEX_NONE)
+	{
+		return;
+	}
+
+	// 먼저 지운 뒤 알린다. (한 번 고른 층은 한 번만 알린다)
+	const int32 FloorIndex = PendingElevatorFloor;
+	PendingElevatorFloor = INDEX_NONE;
+
+	// 텔레포트하는 쪽에 몇 층인지 알린다.
 	OnElevatorFloorSelected.Broadcast(FloorIndex);
 }
 

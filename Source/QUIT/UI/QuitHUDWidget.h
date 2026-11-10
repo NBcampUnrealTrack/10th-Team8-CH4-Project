@@ -22,6 +22,7 @@ class UQuitGameLogWidget;
 class UQuitPostItWidget;
 class UQuitBannerWidget;
 class UQuitGateMarkerWidget;
+class UQuitElevatorTransitionWidget;
 class UTexture2D;
 
 /**
@@ -34,6 +35,8 @@ class UTexture2D;
  *   둘 다 갖췄을 때만 켜진다. 든 채로 게이지가 100이 되는 순간에는 "퇴사 가능!" 배너가 뜬다. 정문은 QuitGate 태그가 붙은 액터.
  * - 엘리베이터 층 선택 창을 열고 닫는다(OpenElevatorPanel · CloseElevatorPanel). 고른 층은 OnElevatorFloorSelected로 알린다.
  *   누가 엘리베이터를 잡고 있으면 SetElevatorLocked로 잠김 카드를 띄우고 층 버튼을 잠근다.
+ *   층을 고르면 게임 화면이 짧게 어두워지고, 다 어두워진 뒤에 고른 층을 알린다(그 사이 순간이동이 안 보이게).
+ *   이동 중에 현재 층이 바뀌면(SetCurrentFloor) 도착으로 보고 밝아지면서 "1층 로비 · 정문" 카드를 보여 준다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -46,7 +49,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRemainingTime(float RemainingSeconds);
 
-	/** 현재 층을 바꾼다. (엘리베이터 창의 "현재 층"도 이 값으로 표시한다) */
+	/** 현재 층을 바꾼다. (엘리베이터 창의 "현재 층"도 이 값으로 표시한다)
+	 *  엘리베이터로 이동하는 중에 층이 바뀌면 도착 연출(밝아짐 + 도착 층 카드)도 띄운다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetCurrentFloor(int32 FloorIndex);
 
@@ -153,13 +157,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ShowLetterBanner();
 
-	/** 엘리베이터 창에서 층을 고르면 방송된다. (0 = B1, 1 = 1층, 2 = 2층, 3 = 3층) 창은 저절로 닫힌다.
-	 *  텔레포트하는 쪽(엘리베이터 담당)에서 바인딩한다. */
+	/** 엘리베이터 창에서 층을 고르면, 게임 화면이 다 어두워진 뒤(약 0.25초 뒤) 방송된다. (0 = B1, 1 = 1층, 2 = 2층, 3 = 3층)
+	 *  창은 고르자마자 닫힌다. 텔레포트하는 쪽(엘리베이터 담당)에서 바인딩해서, 받자마자 순간이동시키면 된다.
+	 *  도착은 따로 알릴 필요 없다. 캐릭터가 옮겨지면 HUD 매니저가 층을 다시 계산해서 SetCurrentFloor를 부른다. */
 	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
 	FOnQuitFloorSelected OnElevatorFloorSelected;
 
 	/** 엘리베이터 층 선택 창을 연다. 마우스 커서가 보이고 층을 클릭할 수 있다. (트리거 박스에 들어갈 때)
-	 *  "현재 층"은 SetCurrentFloor로, "사직서"는 ShowLetter… 함수들로 받은 층을 HUD가 기억해 두었다가 보여 준다. */
+	 *  "현재 층"은 SetCurrentFloor로, "사직서"는 ShowLetter… 함수들로 받은 층을 HUD가 기억해 두었다가 보여 준다.
+	 *  엘리베이터로 이동하는 중(화면이 어두워졌다가 밝아지는 동안)에는 열리지 않는다. 도착 카드가 떠 있으면 지우고 연다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void OpenElevatorPanel();
 
@@ -186,7 +192,7 @@ public:
 	bool IsElevatorLocked() const;
 
 protected:
-	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트를 연결한다. */
+	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트와, 이동 연출의 "다 어두워짐" 알림을 연결한다. */
 	virtual void NativeOnInitialized() override;
 
 	/** 디자이너와 게임 둘 다에서 불린다. 디자이너에서는 미리보기 상태를, 게임에서는 기억해 둔 상태를 칠한다. */
@@ -252,6 +258,10 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitElevatorWidget> ElevatorWidget;
 
+	/** 엘리베이터 이동 연출(화면 어두워짐 + 도착 층 카드). 화면 전체를 덮고 맨 위에 둔다. (WBP_HUD 안 이름: ElevatorTransition) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitElevatorTransitionWidget> ElevatorTransition;
+
 	/** 사직서 배너 제목 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText LetterBannerTitle = FText::FromString(TEXT("사직서 획득!"));
@@ -277,9 +287,12 @@ protected:
 	bool bPreviewHoldingLetter = false;
 
 private:
-	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 OnElevatorFloorSelected로 알린다. */
+	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 화면을 어둡게 한다. 고른 층은 다 어두워질 때까지 기억해 둔다. */
 	UFUNCTION()
 	void HandleElevatorFloorSelected(int32 FloorIndex);
+
+	/** 이동 연출에서 화면이 다 어두워졌을 때: 기억해 둔 층을 OnElevatorFloorSelected로 알린다. */
+	void HandleElevatorScreenDark();
 
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);
@@ -310,4 +323,7 @@ private:
 
 	/** 사직서를 내가 들고 있는지. 들고 있으면 내가 층을 옮길 때 사직서 층도 같이 바뀐다. */
 	bool bLetterWithMe = false;
-};
+
+	/** 엘리베이터에서 고른 층. 화면이 다 어두워지면 알리고 지운다. (-1 = 고른 층 없음) */
+	int32 PendingElevatorFloor = INDEX_NONE;
+};
