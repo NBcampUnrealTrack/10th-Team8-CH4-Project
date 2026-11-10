@@ -5,6 +5,7 @@
 #include "Components/SceneComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "FrameWork/QTPlayerState.h"
+#include "MissionDataTable.h"
 
 
 
@@ -19,35 +20,56 @@ AMissionActor::AMissionActor()
 	bReplicates = true;
 }
 
-//void AMissionActor::BeginPlay()//테스트
-//{
-//	Super::BeginPlay();
-//
-//	if (HasAuthority())
-//	{
-//		FTimerHandle startTestHandle;
-//		FTimerHandle completeTestHandle;
-//
-//		/**2초 후 미션 시작*/
-//		GetWorldTimerManager().SetTimer(
-//			startTestHandle,
-//			this,
-//			&AMissionActor::startMission,
-//			2.0f,
-//			false
-//		);
-//
-//		/**4초 후 미션 완료*/
-//		GetWorldTimerManager().SetTimer(
-//			completeTestHandle,
-//			this,
-//			&AMissionActor::completeMission,
-//			4.0f,
-//			false
-//		);
-//	}
-//
-//}
+void AMissionActor::BeginPlay()
+{
+	Super::BeginPlay();
+
+	//서버에서 미션 데이터 설정
+	if(!HasAuthority())
+	{
+		return;
+	}
+
+	//데이터에이블 또는 RowName이 지정되지않으면 종료
+	if (!missionDataRow.DataTable ||
+		missionDataRow.RowName.IsNone())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("미션 데이터가 설정되지 않았습니다!"));
+		return;
+	}
+
+	//지정한 행 미션 데이터 가져오기
+	const FMissionDataTable*missionData =
+		missionDataRow.GetRow<FMissionDataTable>(
+			TEXT("MissionActor")
+		);
+
+	//데이터를 찾지 못하면 종료
+	if(!missionData)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("미션 데이터 행을 찾지 못했습니다!"));
+		return;
+	}
+
+	// DataTable 값 ->미션 변수에 적용
+	missionName = missionData->missionName;
+	missionType = missionData->missionType;
+	rewardScore = missionData->rewardScore;
+	bRequiresItem = missionData->bRequiresItem;
+	UE_LOG(LogTemp, Log, TEXT("미션 아이템 필요 여부: %s"),
+		bRequiresItem ? TEXT("true") : TEXT("false"));
+	cooldownTime = missionData->cooldownTime;
+	holdDuration = missionData->holdDuration;
+	mashRequiredCount = missionData->mashRequiredCount;
+	mashDecayDelay = missionData->mashDecayDelay;
+	mashDecayInterval = missionData->mashDecayInterval;
+
+	UE_LOG(LogTemp, Log, TEXT("미션 데이터 적용: %s | 보상: %d점"),
+		*missionName. ToString(),
+		rewardScore);
+}
 
 void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함수
 {
@@ -60,6 +82,14 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 	if (!HasAuthority())//	서버에서만 실행
 	{
 		return;
+	}
+
+	// 아이템이 필요한 미션은 보유 검증전까진 시작 차단(임시차단)
+	if (bRequiresItem)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("아이템 필요미션! 인벤토리 검사 기능 연결 전"))
+			return;
 	}
 
 	if (isMissionStarted == false && isOnCooldown == false)
@@ -213,6 +243,17 @@ void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(AMissionActor, isMissionStarted);
 	DOREPLIFETIME(AMissionActor, isOnCooldown);
 	DOREPLIFETIME(AMissionActor, mashPressCount);
+
+	// DataTable에서 불러오는 미션 설정 
+	DOREPLIFETIME(AMissionActor, missionName);
+	DOREPLIFETIME(AMissionActor, missionType);
+	DOREPLIFETIME(AMissionActor, rewardScore);
+	DOREPLIFETIME(AMissionActor, cooldownTime);
+	DOREPLIFETIME(AMissionActor, holdDuration);
+	DOREPLIFETIME(AMissionActor, mashRequiredCount);
+	DOREPLIFETIME(AMissionActor, mashDecayDelay);
+	DOREPLIFETIME(AMissionActor, mashDecayInterval);
+	DOREPLIFETIME(AMissionActor, bRequiresItem);
 }
 
 void AMissionActor::cancelMission(APlayerState* playerState)
@@ -243,6 +284,10 @@ void AMissionActor::cancelMission(APlayerState* playerState)
 			TEXT("미션 수행자가 아니므로 취소할 수 없습니다!"));
 		return;
 	}
+
+	// 미션 취소 시 진행 중인 타이머 정리
+	GetWorldTimerManager().ClearTimer(holdTimerHandle);
+	GetWorldTimerManager().ClearTimer(mashDecayTimerHandle);
 
 	//mash 진행도 초기화
 	mashPressCount = 0;

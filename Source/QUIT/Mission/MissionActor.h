@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "TimerManager.h"
+#include "Engine/DataTable.h"
 #include "MissionActor.generated.h"
 
 class APlayerState;
@@ -27,11 +28,11 @@ public:
 	//변수----------------------
 
 	/**미션 이름*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	FText missionName;
 
 	/**미션 완료 시 지급되는 점수*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	int32 rewardScore = 10;
 
 	/** 미션이 시작되었는지 확인 */
@@ -44,14 +45,14 @@ public:
 	bool isOnCooldown = false;
 
 	/**쿨타임 대기 시간(초)*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float cooldownTime = 40.0f;
 	
 	/**쿨타임 타이머 핸들*/
 	FTimerHandle cooldownTimerHandle;
 
 	/**미션 상호작용 유형*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	EMissionType missionType = EMissionType::Press;
 
 	/**현재 미션 수행 중인 플레이어*/
@@ -61,11 +62,11 @@ public:
 	FTimerHandle holdTimerHandle;
 	
 	/**hold 미션 완료까지 필요한 시간(초)*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float holdDuration = 3.0f;
 
-	/**Mash 미션 완료에 필요한 입력 횟수(초)*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	/**Mash 미션 완료에 필요한 연타 횟수(초)*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	int32 mashRequiredCount = 10;
 
 	/**Mash 미션 누적 입력 횟수*/ 
@@ -74,15 +75,23 @@ public:
 	int32 mashPressCount = 0;
 
 	/** mash 미션 감소 시작까지 기다리는 시간*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float mashDecayDelay = 1.0f;
 
 	/** mash 미션 진행도 감소 간격*/
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float mashDecayInterval = 0.5f;
 
 	/**mash 미션 진행도 감소 타이머*/
 	FTimerHandle mashDecayTimerHandle;
+
+	/** 사용할 미션 데이터 테이블과 행 지정 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Data")
+	FDataTableRowHandle missionDataRow;
+
+	/**미션 수행에 아이템 필요한지 여부*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission|Item")
+	bool bRequiresItem = false;
 
 	//함수 ------------------------
 
@@ -129,8 +138,8 @@ public:
 	UFUNCTION()
 	void onRepCooldown();
 
-	/**액터의 플레이 시작 시 호출(로그용)*/
-	//virtual void BeginPlay() override;
+	/** 게임 시작 시 미션 데이터 적용 */
+	virtual void BeginPlay() override;
 
 
 };
