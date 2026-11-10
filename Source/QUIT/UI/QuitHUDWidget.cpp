@@ -13,6 +13,9 @@
 #include "UI/QuitInteractPromptWidget.h"
 #include "UI/QuitBannerWidget.h"
 #include "UI/QuitGateMarkerWidget.h"
+#include "UI/QuitElevatorWidget.h"
+#include "UI/QuitHUD.h"
+#include "GameFramework/PlayerController.h"
 
 // 아래 함수들은 대부분 같은 방식이다.
 // 실제 표시는 각 칸 위젯이 하고, HUD는 받은 값을 넘겨주기만 한다.
@@ -24,6 +27,17 @@ void UQuitHUDWidget::NativePreConstruct()
 	// 디자이너: Preview Holding Letter로 사직서를 든 화면을 미리 본다.
 	// 게임: 기억해 둔 상태(처음엔 사직서 없음)로 맞춘다. → 시작하면 구르기 칸이 숨는다.
 	SetHoldingLetter(IsDesignTime() ? bPreviewHoldingLetter : bHoldingLetter);
+}
+
+void UQuitHUDWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+
+	// 엘리베이터 창에서 층을 고르면 HandleElevatorFloorSelected가 불리게 연결한다.
+	if (ElevatorWidget)
+	{
+		ElevatorWidget->OnFloorSelected.AddDynamic(this, &UQuitHUDWidget::HandleElevatorFloorSelected);
+	}
 }
 
 void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
@@ -39,6 +53,16 @@ void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
 
 void UQuitHUDWidget::SetCurrentFloor(int32 FloorIndex)
 {
+	// 엘리베이터 창 "현재 층"에 쓰려고 기억해 둔다.
+	CurrentFloor = FloorIndex;
+
+	// 사직서를 내가 들고 있으면 사직서도 나와 같이 이 층으로 온다.
+	if (bLetterWithMe)
+	{
+		LetterFloor = FloorIndex;
+	}
+	RefreshElevatorFloors();
+
 	if (FloorWidget)
 	{
 		FloorWidget->SetFloor(FloorIndex);
@@ -47,6 +71,10 @@ void UQuitHUDWidget::SetCurrentFloor(int32 FloorIndex)
 
 void UQuitHUDWidget::ShowLetterOnFloor(int32 FloorIndex)
 {
+	// 엘리베이터 창 "사직서" 꼬리표에 쓰려고 기억해 둔다. (아래 세 함수도 같음)
+	bLetterWithMe = false;
+	SetLetterFloor(FloorIndex);
+
 	if (LetterAlertWidget)
 	{
 		LetterAlertWidget->ShowLetterOnFloor(FloorIndex);
@@ -55,6 +83,9 @@ void UQuitHUDWidget::ShowLetterOnFloor(int32 FloorIndex)
 
 void UQuitHUDWidget::ShowLetterHolder(const FText& HolderName, int32 FloorIndex)
 {
+	bLetterWithMe = false;
+	SetLetterFloor(FloorIndex);
+
 	if (LetterAlertWidget)
 	{
 		LetterAlertWidget->ShowLetterHolder(HolderName, FloorIndex);
@@ -63,6 +94,10 @@ void UQuitHUDWidget::ShowLetterHolder(const FText& HolderName, int32 FloorIndex)
 
 void UQuitHUDWidget::ShowMyLetter()
 {
+	// 내가 들고 있으면 사직서는 내가 있는 층
+	bLetterWithMe = true;
+	SetLetterFloor(CurrentFloor);
+
 	if (LetterAlertWidget)
 	{
 		LetterAlertWidget->ShowMyLetter();
@@ -71,6 +106,10 @@ void UQuitHUDWidget::ShowMyLetter()
 
 void UQuitHUDWidget::HideLetterAlert()
 {
+	// 사직서가 아직 안 나왔으면 꼬리표도 없다.
+	bLetterWithMe = false;
+	SetLetterFloor(INDEX_NONE);
+
 	if (LetterAlertWidget)
 	{
 		LetterAlertWidget->HideWidget();
@@ -248,6 +287,11 @@ void UQuitHUDWidget::SetHoldingLetter(bool bHolding)
 	{
 		ShowMyLetter();
 	}
+	else
+	{
+		// 놓았으면 사직서는 더 이상 나를 따라 층을 옮기지 않는다. (놓은 층에 남음)
+		bLetterWithMe = false;
+	}
 
 	// 정문 위치 표시: 사직서를 든 동안만 켠다. (들고 어디로 가야 하는지 알려 주려고)
 	if (GateMarker)
@@ -274,5 +318,100 @@ void UQuitHUDWidget::ShowLetterBanner()
 		// 분노 게이지가 이미 100이면 바로 정문으로, 아니면 게이지부터 채우라고 알려 준다.
 		const FText& Subtitle = (LastAnger >= 100) ? LetterBannerReadyText : LetterBannerNotReadyText;
 		BannerWidget->ShowBanner(LetterBannerTitle, Subtitle);
+	}
+}
+
+void UQuitHUDWidget::OpenElevatorPanel()
+{
+	if (!ElevatorWidget)
+	{
+		return;
+	}
+
+	// 기억해 둔 지금 층 · 사직서 층을 넣고 연다.
+	ElevatorWidget->SetFloors(CurrentFloor, LetterFloor);
+	ElevatorWidget->OpenPanel();
+
+	// 층을 마우스로 고를 수 있게 커서를 보인다.
+	SetCursorMode(true);
+}
+
+void UQuitHUDWidget::CloseElevatorPanel()
+{
+	// 이미 닫혀 있으면 아무것도 안 한다. (다른 창이 커서를 쓰고 있을 수 있어서 커서도 건드리지 않음)
+	if (!ElevatorWidget || !ElevatorWidget->IsOpen())
+	{
+		return;
+	}
+
+	ElevatorWidget->ClosePanel();
+	SetCursorMode(false);
+}
+
+bool UQuitHUDWidget::IsElevatorPanelOpen() const
+{
+	return ElevatorWidget && ElevatorWidget->IsOpen();
+}
+
+void UQuitHUDWidget::SetElevatorLocked(const FText& HolderName, float Seconds)
+{
+	// 잠김 상태와 남은 초는 엘리베이터 창이 기억하고 센다. (창이 닫혀 있어도)
+	if (ElevatorWidget)
+	{
+		ElevatorWidget->SetLocked(HolderName, Seconds);
+	}
+}
+
+void UQuitHUDWidget::ClearElevatorLock()
+{
+	if (ElevatorWidget)
+	{
+		ElevatorWidget->ClearLock();
+	}
+}
+
+bool UQuitHUDWidget::IsElevatorLocked() const
+{
+	return ElevatorWidget && ElevatorWidget->IsLocked();
+}
+
+void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
+{
+	// 고르면 창은 닫고(커서도 숨김), 텔레포트하는 쪽에 몇 층인지 알린다.
+	CloseElevatorPanel();
+	OnElevatorFloorSelected.Broadcast(FloorIndex);
+}
+
+void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)
+{
+	LetterFloor = FloorIndex;
+	RefreshElevatorFloors();
+}
+
+void UQuitHUDWidget::RefreshElevatorFloors()
+{
+	if (ElevatorWidget && ElevatorWidget->IsOpen())
+	{
+		ElevatorWidget->SetFloors(CurrentFloor, LetterFloor);
+	}
+}
+
+void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
+{
+	// 커서 · 입력 모드는 HUD 매니저(AQuitHUD)가 바꾼다.
+	APlayerController* PlayerController = GetOwningPlayer();
+	AQuitHUD* QuitHUD = PlayerController ? PlayerController->GetHUD<AQuitHUD>() : nullptr;
+	if (!QuitHUD)
+	{
+		return;
+	}
+
+	if (bShowCursor)
+	{
+		QuitHUD->SetUIInputMode();
+	}
+	else
+	{
+		QuitHUD->SetGameInputMode();
 	}
 }
