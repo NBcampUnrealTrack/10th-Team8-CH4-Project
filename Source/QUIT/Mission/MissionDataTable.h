@@ -47,4 +47,8 @@ struct FMissionDataTable : public FTableRowBase
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Item")
 	bool bRequiresItem = false;
 	
+    // 미션 수행에 필요한 아이템 ID
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FName requiredItemId = NAME_None;
+
 };

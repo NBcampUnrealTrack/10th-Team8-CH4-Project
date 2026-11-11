@@ -6,6 +6,10 @@
 #include "GameFramework/PlayerState.h"
 #include "FrameWork/QTPlayerState.h"
 #include "MissionDataTable.h"
+#include "Components/SphereComponent.h"
+#include "Character/QUITCharacter.h"
+#include "DrawDebugHelpers.h"
+#include "EngineUtils.h"
 
 
 
@@ -17,6 +21,22 @@ AMissionActor::AMissionActor()
 
 	SetRootComponent(missionRoot);
 
+	// 플레이어 상호작용 범위 생성
+	interactionSphere =
+		CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
+
+	//미션 액터의 루트에 부착
+	interactionSphere->SetupAttachment(missionRoot);
+
+	// 상호작용 범위:  100cm
+	interactionSphere->InitSphereRadius(100.0f);
+
+	// 겹침만 검사. 충돌은 없음
+	interactionSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	interactionSphere->SetCollisionResponseToAllChannels(ECR_Ignore);
+	interactionSphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	interactionSphere->SetGenerateOverlapEvents(true);
+
 	bReplicates = true;
 }
 
@@ -24,8 +44,23 @@ void AMissionActor::BeginPlay()
 {
 	Super::BeginPlay();
 
+#if WITH_EDITOR
+	// 게임 실행 중 미션 상호작용 범위를 분홍색 구로 표시(임시 확인용)
+	DrawDebugSphere(
+		GetWorld(),
+		interactionSphere->GetComponentLocation(),
+		interactionSphere->GetScaledSphereRadius(),
+		8,
+		FColor(255, 105, 180),
+		true,
+		-1.0f,
+		0,
+		2.0f
+	);
+#endif
+
 	//서버에서 미션 데이터 설정
-	if(!HasAuthority())
+	if (!HasAuthority())
 	{
 		return;
 	}
@@ -58,6 +93,7 @@ void AMissionActor::BeginPlay()
 	missionType = missionData->missionType;
 	rewardScore = missionData->rewardScore;
 	bRequiresItem = missionData->bRequiresItem;
+	requiredItemId = missionData->requiredItemId;
 	UE_LOG(LogTemp, Log, TEXT("미션 아이템 필요 여부: %s"),
 		bRequiresItem ? TEXT("true") : TEXT("false"));
 	cooldownTime = missionData->cooldownTime;
@@ -66,10 +102,30 @@ void AMissionActor::BeginPlay()
 	mashDecayDelay = missionData->mashDecayDelay;
 	mashDecayInterval = missionData->mashDecayInterval;
 
+	UE_LOG(LogTemp, Warning,
+		TEXT("실제 미션 데이터: Table=%s | Row=%s | DataDelay=%.1f | ActorDelay=%.1f"),
+		*missionDataRow.DataTable->GetPathName(),
+		*missionDataRow.RowName.ToString(),
+		missionData->mashDecayDelay,
+		mashDecayDelay);
+
 	UE_LOG(LogTemp, Log, TEXT("미션 데이터 적용: %s | 보상: %d점"),
 		*missionName. ToString(),
 		rewardScore);
+	// 미션 범위 진입 및 이탈 이벤트 연결
+	interactionSphere->OnComponentBeginOverlap.AddDynamic(
+		this,
+		&AMissionActor::onInteractionBeginOverlap
+	);
+
+	interactionSphere->OnComponentEndOverlap.AddDynamic(
+		this,
+		&AMissionActor::onInteractionEndOverlap
+	);
+
 }
+
+
 
 void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함수
 {
@@ -88,7 +144,7 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 	if (bRequiresItem)
 	{
 		UE_LOG(LogTemp, Warning,
-			TEXT("아이템 필요미션! 인벤토리 검사 기능 연결 전"))
+			TEXT("아이템 필요미션! 인벤토리 검사 기능 연결 전"));
 			return;
 	}
 
@@ -178,6 +234,12 @@ void AMissionActor::completeMission()//	미션 완료 함수
 
 	//mash 감소 타이머 정리
 	GetWorldTimerManager().ClearTimer(mashDecayTimerHandle);
+
+	// Mash 미션 완료 시 진행도 초기화
+	if (missionType == EMissionType::Mash)
+	{
+		mashPressCount = 0;
+	}
 
 	//	미션 완료 처리
 		isMissionStarted = false;
@@ -336,6 +398,11 @@ void AMissionActor::addMashPress(APlayerState* playerState)
 		return;
 	}
 
+	UE_LOG(LogTemp, Warning,
+		TEXT("Mash 설정 확인: Delay=%.1f / Interval=%.1f"),
+		mashDecayDelay,
+		mashDecayInterval);
+
 	/**마지막 입력으로 부터 일정 시간 후 진행도 감소 시작*/
 	GetWorldTimerManager().SetTimer(
 		mashDecayTimerHandle,
@@ -376,6 +443,267 @@ void AMissionActor::decreaseMashProgress()
 	}
 
 }
+//미션 범위에 플레이어가 들어왔을때
+void AMissionActor::onInteractionBeginOverlap(
+	UPrimitiveComponent* overlappedComponent,
+	AActor* otherActor, 
+	UPrimitiveComponent* otherComp,
+	int32 otherBodyIndex,
+	bool bFromSweep,
+	const FHitResult& sweepResult
+) 
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	//플레이어 캐릭터인지 확인
+	AQUITCharacter* character = Cast<AQUITCharacter>(otherActor);
+
+	if (!IsValid(character))
+	{
+		return;
+	}
+
+	// 해당 캐릭터의 E키 입력 신호 연결
+	character->OnInteractPressed.AddUniqueDynamic(
+		this, &AMissionActor::onInteractPressed
+	);
+
+	// 해당 캐릭터가 스턴에 걸리면 알림받기
+	character->OnStunned.AddUniqueDynamic(
+		this, &AMissionActor::onMissionPlayerStunned
+	);
+
+	character->OnInteractReleased.AddUniqueDynamic(
+		this, &AMissionActor::onInteractReleased
+	);
+
+	//매션 범위에 들어온 플레이어 로그 확인
+	UE_LOG(LogTemp, Log,
+		TEXT("미션 상호작용 범위 진입!: %s"),
+		*character->GetName());
+	}
+
+	// 미션 범위에서 플레이어가 나갔을 때
+	void AMissionActor::onInteractionEndOverlap(
+		UPrimitiveComponent * overlappedComponent,
+		AActor * otherActor,
+		UPrimitiveComponent * otherComp,
+		int32 otherBodyIndex
+	)
+	{
+		if (!HasAuthority())
+		{
+			return;
+		}
+
+		AQUITCharacter* character = Cast<AQUITCharacter>(otherActor);
+
+		if (!IsValid(character))
+		{
+			return;
+		}
+
+		// 다른 컴포넌트가 아직 범위 안에 있다면 유지
+		if (interactionSphere->IsOverlappingActor(character))
+		{
+			return;
+		}
+
+		// 범위를 벗어난 플레이어의 진행 중 미션 취소
+		cancelMission(character->GetPlayerState());
+
+		// 해당 캐릭터의 E키 입력 신호 연결 해제
+		character->OnInteractPressed.RemoveDynamic(
+			this, &AMissionActor::onInteractPressed
+		);
+
+		character->OnInteractReleased.RemoveDynamic(
+			this, &AMissionActor::onInteractReleased
+		);
+
+		// 범위에서 나갔으므로 스턴 신호 연결 해제
+		character->OnStunned.RemoveDynamic(
+			this, &AMissionActor::onMissionPlayerStunned
+		);
+	}
+
+	// E키를 눌렀을 때 바라보는 미션 하나만 실행
+	void AMissionActor::onInteractPressed(AQUITCharacter * character)
+	{
+		// 서버에서만 실행, 캐릭터 유효성 확인
+		if (!HasAuthority() || !IsValid(character))
+		{
+			return;
+		}
+
+		// 현재 미션의 상호작용 범위 안에 있는지 확인
+		if (!interactionSphere->IsOverlappingActor(character))
+		{
+			return;
+		}
+
+		// 플레이어가 바라보는 방향 (수평 방향만 사용)
+		const FVector lookDirection =
+			character->GetControlRotation().Vector().GetSafeNormal2D();
+
+		if (lookDirection.IsNearlyZero())
+		{
+			return;
+		}
+
+		// 바라보는 방향에 가장 가까운 미션을 저장할 변수
+		AMissionActor* bestMission = nullptr;
+		float bestDot = -1.0f;
+		float bestDistanceSquared = 0.0f;
+
+		// 최소 방향 일치 기준: 약 26도 이내
+		const float minLookDot = 0.9f;
+
+		// 맵에 있는 모든 미션 액터 확인
+		for (TActorIterator<AMissionActor> it(GetWorld()); it; ++it)
+		{
+			AMissionActor* candidate = *it;
+
+			if (!IsValid(candidate) ||
+				!IsValid(candidate->interactionSphere))
+			{
+				continue;
+			}
+
+			// 범위 밖 미션은 제외
+			if (!candidate->interactionSphere->IsOverlappingActor(character))
+			{
+				continue;
+			}
+
+			// 캐릭터에서 해당 미션으로 향하는 방향
+			const FVector toMission =
+				candidate->GetActorLocation() - character->GetActorLocation();
+
+			const FVector missionDirection =
+				toMission.GetSafeNormal2D();
+
+			if (missionDirection.IsNearlyZero())
+			{
+				continue;
+			}
+
+			// 바라보는 방향과 미션 방향이 얼마나 일치하는지 계산
+			const float dot =
+				FVector::DotProduct(lookDirection, missionDirection);
+
+			// 바라보는 방향에서 벗어나면 제외
+			if (dot < minLookDot)
+			{
+				continue;
+			}
+
+			// 두 미션의 방향이 비슷할 때는 더 가까운 미션 선택
+			const float distanceSquared = toMission.SizeSquared2D();
+
+			if (!bestMission ||
+				dot > bestDot + 0.001f ||
+				(FMath::IsNearlyEqual(dot, bestDot, 0.001f) &&
+					distanceSquared < bestDistanceSquared))
+			{
+				bestMission = candidate;
+				bestDot = dot;
+				bestDistanceSquared = distanceSquared;
+			}
+		}
+
+		// 다른 미션이 선택됐거나 선택된 미션이 없으면 종료
+		if (bestMission != this)
+		{
+			return;
+		}
+
+		APlayerState* playerState = character->GetPlayerState();
+
+		if (!IsValid(playerState))
+		{
+			return;
+		}
+
+		UE_LOG(LogTemp, Log,
+			TEXT("선택된 미션: %s"),
+			*missionName.ToString());
+
+		// Mash 미션: 첫 입력으로 시작한 뒤 연타 횟수 증가
+		if (missionType == EMissionType::Mash)
+		{
+			if (!isMissionStarted)
+			{
+				startMission(playerState);
+
+				if (!isMissionStarted)
+				{
+					return;
+				}
+			}
+
+			addMashPress(playerState);
+			return;
+		}
+
+		// Press 또는 Hold 미션 시작
+		startMission(playerState);
+	}
+
+	// E키를 뗐을 때
+	void AMissionActor::onInteractReleased(AQUITCharacter * character)
+	{
+		if (!HasAuthority() || !IsValid(character))
+		{
+			return;
+		}
+
+		// Hold 미션에서 키를 놓으면 취소
+		if (missionType == EMissionType::Hold)
+		{
+			cancelMission(character->GetPlayerState());
+		}
+	}
+
+
+	/** 미션 수행자가 스턴에 걸렸을 때 Hold 미션 취소 */
+	void AMissionActor::onMissionPlayerStunned(AQUITCharacter* character)
+	{
+		// 서버에서만 실행하고 캐릭터 유효성 확인
+		if (!HasAuthority() || !IsValid(character))
+		{
+			return;
+		}
+
+		// Hold 미션이 진행 중일 때만 처리
+		if (missionType != EMissionType::Hold || !isMissionStarted)
+		{
+			return;
+		}
+
+		// 스턴에 걸린 캐릭터의 PlayerState 확인
+		APlayerState* playerState = character->GetPlayerState();
+
+		if (!IsValid(playerState))
+		{
+			return;
+		}
+
+		// 스턴에 걸린 사람이 현재 미션 수행자인지 확인
+		if (currentMissionPlayer.Get() != playerState)
+		{
+			return;
+		}
+
+		UE_LOG(LogTemp, Warning,
+			TEXT("미션 수행자가 스턴에 걸려 Hold 미션 취소!"));
+
+		// 기존 미션 취소 함수 호출
+		cancelMission(playerState);
+	}
 
 
 
@@ -403,6 +731,3 @@ void AMissionActor::onRepCooldown()//로그
 		TEXT("쿨타임 상태: %s"),
 		isOnCooldown ? TEXT("true") : TEXT("false"));
 }
-
-
-
