@@ -52,6 +52,9 @@ void UQuitHUDWidget::NativeOnInitialized()
 	if (MessengerWidget)
 	{
 		MessengerWidget->OnCancelRequested.AddDynamic(this, &UQuitHUDWidget::HandleMessengerCancelRequested);
+
+		// 메신저 창에서 답장을 고르면 HandleMessengerReplySelected가 불리게 연결한다.
+		MessengerWidget->OnReplySelected.AddDynamic(this, &UQuitHUDWidget::HandleMessengerReplySelected);
 	}
 }
 
@@ -485,6 +488,22 @@ void UQuitHUDWidget::AddMessengerMessage(const FText& Message, bool bMine)
 	}
 }
 
+void UQuitHUDWidget::SetMessengerReplies(const TArray<FText>& Replies)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->SetReplies(Replies);
+	}
+}
+
+void UQuitHUDWidget::SetMessengerProgress(int32 Done, int32 Total, int32 Reward)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->SetProgress(Done, Total, Reward);
+	}
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
 	// 고르면 창은 닫고(커서도 숨김)
@@ -525,6 +544,12 @@ void UQuitHUDWidget::HandleMessengerCancelRequested()
 	// 닫은 뒤에 알려야, 받는 쪽에서 바로 다시 열어도 순서가 꼬이지 않는다.
 	CloseMessenger();
 	OnMessengerCancelled.Broadcast();
+}
+
+void UQuitHUDWidget::HandleMessengerReplySelected(int32 ReplyIndex)
+{
+	// 고른 답장은 메신저 창이 이미 내 말풍선으로 붙였다. 여기서는 몇 번인지 밖(미션 쪽)에 알리기만 한다.
+	OnMessengerReplySelected.Broadcast(ReplyIndex);
 }
 
 void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)

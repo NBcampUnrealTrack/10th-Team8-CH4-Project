@@ -42,6 +42,8 @@ class AQuitHUD;
  *   이동 중에 현재 층이 바뀌면(SetCurrentFloor) 도착으로 보고 밝아지면서 "1층 로비 · 정문" 카드를 보여 준다.
  * - 사내 메신저 창을 열고 닫는다(OpenMessenger · CloseMessenger). 말풍선은 AddMessengerMessage로 하나씩 붙인다.
  *   열려 있는 동안은 키보드 · 마우스를 메신저 창만 받는다(캐릭터가 못 움직임). 플레이어가 Esc로 닫으면 OnMessengerCancelled로 알린다.
+ *   답장 버튼은 SetMessengerReplies로 채우고(최대 3개), 플레이어가 고르면 OnMessengerReplySelected(번호)로 알린다.
+ *   수다 진행 "수다 ●●○ 2 / 3 · 끝까지 하면 +10"은 SetMessengerProgress로 바꾼다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -222,8 +224,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void AddMessengerMessage(const FText& Message, bool bMine);
 
+	/** 메신저에서 답장을 고르면 방송된다. (클릭 또는 1 · 2 · 3 키, 0 = 1번 답장)
+	 *  방송될 때 고른 답장은 이미 내 말풍선으로 붙어 있고, 답장 버튼은 숨겨져 있다. (두 번 고르기 방지)
+	 *  미션 담당이 바인딩해서 진행을 올리고, 상대의 다음 말(AddMessengerMessage) · 다음 답장(SetMessengerReplies)을 넣으면 된다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitReplySelected OnMessengerReplySelected;
+
+	/** 메신저 답장 버튼을 채운다. 최대 3개(1 · 2 · 3번), 남는 줄은 숨는다.
+	 *  빈 배열이면 답장을 모두 숨긴다. (상대가 말하는 중) 창을 열면 비워지니까 OpenMessenger 다음에 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetMessengerReplies(const TArray<FText>& Replies);
+
+	/** 메신저 수다 진행을 바꾼다. 예: (2, 3, 10) → "수다 ●●○ 2 / 3 · 끝까지 하면 +10"
+	 *  Total이 0이면 진행 표시를 숨긴다. 창을 열면 비워지니까 OpenMessenger 다음에 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetMessengerProgress(int32 Done, int32 Total, int32 Reward);
+
 protected:
-	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc를 연결한다. */
+	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택을 연결한다. */
 	virtual void NativeOnInitialized() override;
 
 	/** 디자이너와 게임 둘 다에서 불린다. 디자이너에서는 미리보기 상태를, 게임에서는 기억해 둔 상태를 칠한다. */
@@ -332,6 +350,10 @@ private:
 	/** 메신저 창에서 Esc를 눌렀을 때: 창을 닫고(커서도 숨김) OnMessengerCancelled로 알린다. */
 	UFUNCTION()
 	void HandleMessengerCancelRequested();
+
+	/** 메신저 창에서 답장을 골랐을 때: 그대로 OnMessengerReplySelected로 알린다. */
+	UFUNCTION()
+	void HandleMessengerReplySelected(int32 ReplyIndex);
 
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);
