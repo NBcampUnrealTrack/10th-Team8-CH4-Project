@@ -1,7 +1,6 @@
 ﻿#include "QTGameState.h"
 
 #include "Net/UnrealNetwork.h"
-/** 사직서 보유자의 PlayerId를 로그에 출력하기 위한 include (추가) **/
 #include "QTPlayerState.h"
 
 void AQTGameState::GetLifetimeReplicatedProps(
@@ -179,7 +178,7 @@ void AQTGameState::on_rep_letter_holder()
 	cached_letter_holder = letter_holder;
 	on_letter_holder_changed.Broadcast(old_holder, letter_holder);
 
-	/** 서버 변경·클라이언트 복제에서 같은 보유자 PlayerId를 받았는지 확인함 (추가) **/
+	/** 서버 변경·클라이언트 복제에서 같은 보유자 PlayerId를 받았는지 확인함 **/
 	UE_LOG(
 		LogTemp,
 		Log,
@@ -209,7 +208,8 @@ void AQTGameState::auth_set_letter_held(AQTPlayerState* in_holder)
 	if (!HasAuthority()
 		|| !in_holder
 		|| !letter_released
-		|| letter_state != EQTLetterState::AtSpawn)
+		|| (letter_state != EQTLetterState::AtSpawn
+			&& letter_state != EQTLetterState::Dropped))
 	{
 		return;
 	}
@@ -222,4 +222,19 @@ void AQTGameState::auth_set_letter_held(AQTPlayerState* in_holder)
 AQTPlayerState* AQTGameState::get_letter_holder() const
 {
 	return letter_holder;
+}
+
+void AQTGameState::auth_set_letter_dropped()
+{
+	if (!HasAuthority()
+		|| letter_state != EQTLetterState::Held
+		|| !letter_holder)
+	{
+		return;
+	}
+
+	/** 보유자 변경 알림을 보내기 전에 낙하 상태를 기록함 **/
+	letter_state = EQTLetterState::Dropped;
+	letter_holder = nullptr;
+	on_rep_letter_holder();
 }

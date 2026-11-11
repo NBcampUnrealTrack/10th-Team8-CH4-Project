@@ -20,9 +20,20 @@ class QUIT_API AItemPickup : public AActor
 public:
 	AItemPickup();
 
+	/** 복제 변수 등록 **/
+	virtual void GetLifetimeReplicatedProps(
+		TArray<FLifetimeProperty>& OutLifetimeProps
+	) const override;
+
 	/** 이 액터가 가리키는 아이템 데이터 에셋을 반환 */
 	UFUNCTION(BlueprintPure, Category = "Item")
 	UItemDefinition* GetItemDefinition() const { return ItemDefinition; }
+
+	/** 서버 전용. 재등장 액터가 BeginPlay하기 전에 아이템 데이터를 지정함 **/
+	void auth_set_item_definition(UItemDefinition* in_item_definition);
+
+	/** 서버 전용. 보유 저장 성공 후 맵 아이템 획득을 마무리함 (추가) **/
+	bool auth_finish_pickup(AActor* in_picker);
 
 	/**
 	 * [테스트용] 아이템의 분류에 맞는 동작을 시뮬레이션하고 Output Log(LogItem)에 출력
@@ -55,12 +66,16 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Item")
 	void OnPickedUp(AActor* Picker);
 
+	/** 클라이언트에서 재등장 아이템의 데이터가 도착하면 외형을 갱신함 **/
+	UFUNCTION()
+	void on_rep_item_definition();
+
 	/** 아이템의 외형을 표시하는 스태틱 메시 컴포넌트 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Mesh;
 
 	/** 이 액터가 나타내는 아이템 데이터 에셋 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item")
+	UPROPERTY(ReplicatedUsing = on_rep_item_definition, EditAnywhere, BlueprintReadOnly, Category = "Item")
 	TObjectPtr<UItemDefinition> ItemDefinition;
 
 private:

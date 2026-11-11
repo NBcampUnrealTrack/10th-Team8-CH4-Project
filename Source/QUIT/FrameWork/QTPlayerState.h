@@ -4,6 +4,9 @@
 #include "GameFramework/PlayerState.h"
 #include "QTPlayerState.generated.h"
 
+class UItemDefinition;
+class AItemPickup;
+
 /** 플레이어별 게이지와 최초 퇴사 가능 시각 **/
 UCLASS()
 class QUIT_API AQTPlayerState : public APlayerState
@@ -16,7 +19,6 @@ public:
 		TArray<FLifetimeProperty>& OutLifetimeProps
 	) const override;
 
-
 	/** 서버 전용. 양수의 분노 게이지. MAX = 100 **/
 	void auth_add_anger_gauge(int32 in_amount);
 
@@ -24,16 +26,51 @@ public:
 	void auth_set_quit_ready(double in_ready_server_time);
 
 	/** 서버·클라: 조회하는 현재 게이지. 누적 점수. **/
-	UFUNCTION(BlueprintPure, Category="QT|Gauge")
+	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	int32 get_anger_gauge() const;
 
 	/** 서버·클라: 조회	하는 퇴사 가능 여부. 도달시 true **/
-	UFUNCTION(BlueprintPure, Category="QT|Gauge")
+	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	bool is_quit_ready() const;
 
 	/** 서버·클라: 최초 기준치 도달 서버 시각. 미도달이면 -1이다 **/
-	UFUNCTION(BlueprintPure, Category="QT|Gauge")
+	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	double get_quit_ready_time() const;
+
+	/** 서버 전용. 빈 칸에 일반 또는 미션 아이템 하나를 저장함 **/
+	bool auth_store_item(
+		UItemDefinition* in_item_definition,
+		AItemPickup* in_source_pickup = nullptr
+	);
+
+	/** 서버 전용. 맵 액터 제거에 실패했을 때 방금 저장한 아이템을 되돌림 **/
+	void auth_undo_item_store(UItemDefinition* in_item_definition);
+
+	/** 서버 전용. 일반 아이템의 재등장 대기를 시작함 **/
+	bool auth_begin_general_item_drop();
+
+	/** 서버 전용. 재등장 실패 시 보유를 유지하고 대기만 끝냄 **/
+	void auth_cancel_general_item_drop();
+
+	/** 서버 전용. 재등장 성공 시 일반 아이템 칸을 비움 **/
+	void auth_complete_general_item_drop();
+
+	/** 서버 전용. 일반 아이템을 주운 액터의 클래스를 조회함 **/
+	TSubclassOf<AItemPickup> get_general_item_pickup_class() const;
+
+	/** 서버 전용. 일반 아이템을 주운 액터의 원래 위치를 조회함 **/
+	FTransform get_general_item_spawn_transform() const;
+
+	/** 서버·클라: 일반 아이템 재등장 대기 여부. 실제 값은 서버에서만 사용함 **/
+	bool is_general_item_drop_pending() const;
+
+	/** 서버·클라: 현재 일반 아이템 칸을 조회함 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Item")
+	UItemDefinition* get_general_item() const;
+
+	/** 서버·클라: 현재 미션 아이템 칸을 조회함 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Item")
+	UItemDefinition* get_mission_item() const;
 
 protected:
 	/** 서버·클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
@@ -45,14 +82,32 @@ protected:
 	void on_rep_quit_ready();
 
 	/** 서버 변경, 클라이언트에 복제하는 누적 게이지 **/
-	UPROPERTY(ReplicatedUsing=on_rep_anger_gauge)
+	UPROPERTY(ReplicatedUsing = on_rep_anger_gauge)
 	int32 anger_gauge = 0;
 
 	/** 서버 변경, 클라이언트에 복제하는 퇴사 가능 여부 **/
-	UPROPERTY(ReplicatedUsing=on_rep_quit_ready)
+	UPROPERTY(ReplicatedUsing = on_rep_quit_ready)
 	bool quit_ready = false;
 
 	/** 최초 기준치 도달 서버 시각. 미도달이면 -1 **/
 	UPROPERTY(Replicated)
 	double quit_ready_time = -1.0;
+
+	/** 서버가 저장하고 클라이언트에 복제하는 일반 아이템 한 칸 **/
+	UPROPERTY(Replicated)
+	TObjectPtr<UItemDefinition> general_item = nullptr;
+
+	/** 서버가 저장하고 클라이언트에 복제하는 미션 아이템 한 칸 **/
+	UPROPERTY(Replicated)
+	TObjectPtr<UItemDefinition> mission_item = nullptr;
+
+	/** 일반 아이템을 주운 맵 액터의 클래스. 서버에서만 사용함 **/
+	UPROPERTY()
+	TSubclassOf<AItemPickup> general_item_pickup_class;
+
+	/** 일반 아이템을 주운 맵 액터의 원래 위치. 서버에서만 사용함 **/
+	FTransform general_item_spawn_transform;
+
+	/** 재등장 대기 중 같은 칸의 G 처리를 막음. 서버에서만 사용함 **/
+	bool general_item_drop_pending = false;
 };

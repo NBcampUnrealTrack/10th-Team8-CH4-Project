@@ -127,6 +127,9 @@ public:
 	/** 서버 전용. 줍기가 확정되면 보유자와 상태를 기록함 **/
 	void auth_set_letter_held(AQTPlayerState* in_holder);
 
+	/** 서버 전용. 보유 중인 사직서를 떨어뜨려 보유자 해제 **/
+	void auth_set_letter_dropped();
+
 	/** 서버·클라에서 사직서 보유자를 조회함 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Letter")
 	AQTPlayerState* get_letter_holder() const;
