@@ -209,8 +209,7 @@ void AQTGameState::auth_set_letter_held(AQTPlayerState* in_holder)
 	if (!HasAuthority()
 		|| !in_holder
 		|| !letter_released
-		|| (letter_state != EQTLetterState::AtSpawn
-			&& letter_state != EQTLetterState::Dropped))
+		|| letter_state != EQTLetterState::AtSpawn)
 	{
 		return;
 	}
@@ -223,19 +222,4 @@ void AQTGameState::auth_set_letter_held(AQTPlayerState* in_holder)
 AQTPlayerState* AQTGameState::get_letter_holder() const
 {
 	return letter_holder;
-}
-
-void AQTGameState::auth_set_letter_dropped()
-{
-	if (!HasAuthority()
-		|| letter_state != EQTLetterState::Held
-		|| !letter_holder)
-	{
-		return;
-	}
-
-	/** 보유자 변경 알림을 보내기 전에 낙하 상태를 기록함 **/
-	letter_state = EQTLetterState::Dropped;
-	letter_holder = nullptr;
-	on_rep_letter_holder();
 }
