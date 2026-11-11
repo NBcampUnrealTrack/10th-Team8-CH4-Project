@@ -8,6 +8,8 @@
 class AActor;
 class AQTGameState;
 class AQTPlayerState;
+class AQUITCharacter;
+
 struct FQTMatchResult;
 
 
@@ -24,9 +26,18 @@ public:
 	/** 플레이어 입장 후 현재 인원과 매치 시작 조건을 확인**/
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 
+	/** 서버에서 플레이어 폰을 만든 뒤 사직서 줍기 신호를 연결함 **/
+	virtual void RestartPlayer(AController* NewPlayer) override;
+
 	/** 서버 전용. 플레이어가 가까운 사직서를 줍는지 판정함 **/
 	UFUNCTION(BlueprintCallable, Category = "QT|Letter")
 	bool try_pick_letter(APlayerController* in_player_controller, AActor* in_letter_actor);
+
+	/** 서버 전용. 박치기 적중 시 사직서 보유자의 낙하 여부를 판정함 **/
+	void report_player_skill_hit(
+		APlayerController* in_attacker_controller,
+		APlayerController* in_victim_controller
+	);
 
 	/** 서버 전용. 진행 중인 매치에서 플레이어에게 점수를 지급함 **/
 	UFUNCTION(BlueprintCallable, Category = "QT|Gauge")
@@ -35,6 +46,7 @@ public:
 		int32 in_amount,
 		FName in_mission_id
 	);
+
 
 protected:
 	/** 기본 인원 4명 -> BP의 Class Default 에서 수정해서 테스트하세요 **/
@@ -65,6 +77,21 @@ protected:
 		meta = (ClampMin = "0.0", ClampMax = "1.0")
 	)
 	float letter_release_ratio = 0.3f;
+
+	/** 서버에서 캐릭터의 사직서 줍기 요청을 받아 GameMode 판정으로 연결함 **/
+	UFUNCTION()
+	void on_letter_pick_requested(AQUITCharacter* in_character, AActor* in_letter_actor);
+
+	/** 서버에서 캐릭터의 박치기 적중 신호를 받아 낙하 판정으로 연결함 **/
+	UFUNCTION()
+	void on_body_slam_hit(
+		AQUITCharacter* in_attacker,
+		AQUITCharacter* in_victim
+	);
+
+	/** 서버가 줍기 성공 시 기억하는 맵의 사직서 액터 **/
+	TWeakObjectPtr<AActor> letter_actor;
+
 
 	/** 제한 시간 확인 간격 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
