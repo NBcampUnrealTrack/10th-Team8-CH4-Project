@@ -22,10 +22,13 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnQuitMessengerCancelled);
  * - 왼쪽은 대화 상대 목록, 오른쪽은 대화. 말풍선은 AddMessage로 하나씩 아래에 붙고, 넘치면 맨 아래로 저절로 스크롤된다.
  * - 대화 아래에 답장 버튼 3개(SetReplies)와 수다 진행 "수다 ●●○ 2 / 3 · 끝까지 하면 +10"(SetProgress)을 보여 준다.
  *   답장은 클릭하거나 1 · 2 · 3 키로 고른다. 고르면 그 답장이 내 말풍선으로 바로 붙고, 답장 버튼은 다음 답장이 올 때까지 숨는다.
+ * - 부장이 가까이 오면 제목 줄 아래에 빨간 경고 띠 "부장 접근 중 · 6m  걸리면 잔소리 스턴, 창이 닫혀요"를 띄운다. (ShowBossWarning)
+ *   띠가 나타나거나 사라지면 대화 칸 높이가 바뀌어서, 맨 아래 말풍선이 가려지지 않게 다시 맨 아래로 스크롤한다.
  * - 열려 있는 동안 키보드는 이 창이 받는다. Esc를 누르면 OnCancelRequested로 HUD에 알린다.
  *   창은 HUD가 닫는다. (닫을 때 커서 · 입력 모드도 같이 게임으로 돌려놔야 해서)
  * - 화면 전체를 덮고 클릭을 받는다. 창 밖을 눌러도 클릭이 게임으로 새지 않고, 키보드 포커스도 이 창에 남는다.
- * - 다른 코드는 HUD 함수(OpenMessenger · CloseMessenger · AddMessengerMessage · SetMessengerReplies · SetMessengerProgress)로 쓴다.
+ * - 다른 코드는 HUD 함수(OpenMessenger · CloseMessenger · AddMessengerMessage · SetMessengerReplies · SetMessengerProgress
+ *   · ShowMessengerBossWarning)로 쓴다.
  */
 UCLASS(Abstract)
 class QUIT_API UQuitMessengerWidget : public UQuitUserWidget
@@ -68,6 +71,19 @@ public:
 	 *  Total이 0 이하면 "수다 …" 묶음을 숨긴다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetProgress(int32 Done, int32 Total, int32 Reward);
+
+	/** 부장 경고 띠를 보인다. Meters = 부장까지 거리(m). 반올림해서 "부장 접근 중 · 6m"로 쓴다.
+	 *  거리가 바뀔 때마다 다시 불러도 된다. 숫자가 바뀔 때만 글자를 바꾼다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowBossWarning(float Meters);
+
+	/** 부장 경고 띠를 숨긴다. 띠 자리도 비워서 대화 칸이 그만큼 길어진다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideBossWarning();
+
+	/** 부장 경고 띠가 보이고 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsBossWarningShown() const;
 
 	/** 창은 클릭을 받아야 해서 Visible로 켠다. (부모 기본은 클릭이 통과하는 SelfHitTestInvisible) */
 	virtual void ShowWidget() override;
@@ -122,9 +138,22 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> ProgressText;
 
+	/** 부장 경고 띠 전체. 제목 줄과 본문 사이에 둔다. 숨길 때는 자리도 비운다(Collapsed). (WBP 안 이름: BossWarningBar, Size Box) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UWidget> BossWarningBar;
+
+	/** 부장 경고 글자 "부장 접근 중 · 6m" (WBP 안 이름: BossWarningText)
+	 *  뒤에 붙는 "걸리면 잔소리 스턴, 창이 닫혀요"는 바뀌지 않는 글자라 WBP에만 적어 둔다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> BossWarningText;
+
 	/** 진행 글자 모양. {0} = 한 번 수, {1} = 전체 수, {2} = 보상 점수 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText ProgressFormat = FText::FromString(TEXT("{0} / {1} · 끝까지 하면 +{2}"));
+
+	/** 부장 경고 글자 모양. {0} = 부장까지 거리(m) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText BossWarningFormat = FText::FromString(TEXT("부장 접근 중 · {0}m"));
 
 	/** 진행 점: 한 것은 초록으로 채움 (#2FA866) */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
@@ -172,6 +201,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0"))
 	int32 PreviewProgressReward = 10;
 
+	/** 디자이너 미리보기: 부장 경고 띠를 보이게. 게임에는 영향 없음 (게임에서는 꺼진 채로 시작) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewBossWarning = true;
+
+	/** 디자이너 미리보기: 부장까지 거리(m). 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0.0"))
+	float PreviewBossMeters = 6.f;
+
 private:
 	/** 답장 줄이 클릭되었을 때: 그 번호 답장을 고른다. */
 	UFUNCTION()
@@ -193,8 +230,17 @@ private:
 	/** 키가 1 · 2 · 3(숫자패드 포함)이면 답장 번호 0 · 1 · 2, 아니면 -1 */
 	static int32 GetReplyIndexFromKey(const FKey& Key);
 
+	/** 부장 경고 띠를 보이거나 숨긴다. 보임 ↔ 숨김이 바뀔 때만 대화를 맨 아래로 다시 내린다. */
+	void SetBossWarningVisible(bool bVisible);
+
 	/** 열려 있는지 */
 	bool bOpen = false;
+
+	/** 부장 경고 띠가 보이는지 */
+	bool bBossWarningShown = false;
+
+	/** 띠에 지금 쓰여 있는 거리(m). 같은 숫자면 글자를 다시 쓰지 않는다. (-1 = 아직 안 씀) */
+	int32 ShownBossMeters = INDEX_NONE;
 
 	/** WBP에 적어 둔 상대 이름. 이름을 비워서 열면 이 이름으로 돌아간다. */
 	FText DefaultPartnerName;

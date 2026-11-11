@@ -25,7 +25,10 @@ class AQTPlayerState;
 	남은 시간 · 지금 층 · 분노 게이지 · 순위 · 사원증 · 사직서 상태 · 게임 로그
   - 이벤트를 기다리지 않고 직접 읽는 이유: 클라이언트는 값이 복제되는 순서가 매번 달라서
 	접속 직후나 GameState가 늦게 오면 이벤트를 놓칠 수 있다. 복제된 값은 언제 읽어도 최신이라 놓칠 일이 없다.
-  - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 아무것도 하지 않는다. → 테스트 키만으로 확인할 수 있다.
+  - 메신저 창이 열려 있는 동안 부장(BossTag 태그가 붙은 액터)과의 거리를 보고,
+	BossWarningDistance 안이면 메신저에 부장 경고 띠 "부장 접근 중 · 6m"를 띄운다.
+  - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
+	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
   사용법: BP_QuitHUD의 HUDWidgetClass에 WBP_HUD를 넣고,
 		  GameMode의 HUD Class를 BP_QuitHUD로 지정한다.
@@ -93,6 +96,19 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Game")
 	bool bLogAngerGain = true;
 
+	/** 메신저 창이 열려 있는 동안 부장과의 거리를 보고 경고 띠를 저절로 켜고 끈다.
+	 *  미션 쪽에서 직접 ShowMessengerBossWarning을 부르게 되면 끈다. (둘이 서로 덮어쓰지 않게) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Game")
+	bool bAutoBossWarning = true;
+
+	/** 부장을 찾는 태그. 부장 액터의 Actor 쪽 Tags에 이 이름이 있어야 한다. (Component Tags 말고) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Game")
+	FName BossTag = TEXT("QuitBoss");
+
+	/** 부장이 이 거리(m) 안에 들어오면 메신저에 경고 띠를 띄운다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Game", meta = (ClampMin = "0.0"))
+	float BossWarningDistance = 15.f;
+
 private:
 	/** 게임 값을 읽어서 바뀐 것만 HUD에 넣는다. RefreshInterval마다 불린다. */
 	void RefreshFromGame();
@@ -108,6 +124,9 @@ private:
 
 	/** 사직서 알림 · 사직서 든 화면 · 사직서 로그 */
 	void RefreshLetter(const AQTGameState* GameState, const AQTPlayerState* MyPlayerState);
+
+	/** 메신저 창이 열려 있으면 부장과의 거리를 보고 경고 띠를 켜고 끈다. GameState가 없어도 돈다. */
+	void RefreshBossWarning();
 
 	/** 게임 로그 한 줄. 처음 한 번 다 읽기 전에는 남기지 않는다. (접속하자마자 지난 일이 쏟아지지 않게) */
 	void AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message);
@@ -174,4 +193,7 @@ private:
 
 	/** 들고 있던 사람이 마지막으로 있던 층. 떨어뜨렸을 때 몇 층에 떨어졌는지 보여 주려고 */
 	int32 LastHolderFloor = INDEX_NONE;
+
+	/** 찾아 둔 부장. 아직 못 찾았거나 없어지면 다음에 다시 찾는다. */
+	TWeakObjectPtr<AActor> BossActor;
 };

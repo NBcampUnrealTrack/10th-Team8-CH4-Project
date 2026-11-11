@@ -235,6 +235,10 @@ void UQuitHUDWidget::ShowMyStun(const FText& StunName, float Seconds)
 	{
 		IdCardWidget->ShowStun(StunName, Seconds);
 	}
+
+	// 메신저 창이 열린 채로 스턴에 걸리면(부장에게 걸림 · 몸통 박치기에 맞음) 창을 닫고 미션 취소로 알린다. Esc로 닫은 것과 같다.
+	// 그래서 미션 쪽은 OnMessengerCancelled 하나만 받으면 되고, 스턴은 따로 몰라도 된다. (창이 닫혀 있으면 아무 일 없음)
+	CancelMessenger();
 }
 
 void UQuitHUDWidget::ClearMyStun()
@@ -504,6 +508,22 @@ void UQuitHUDWidget::SetMessengerProgress(int32 Done, int32 Total, int32 Reward)
 	}
 }
 
+void UQuitHUDWidget::ShowMessengerBossWarning(float Meters)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->ShowBossWarning(Meters);
+	}
+}
+
+void UQuitHUDWidget::HideMessengerBossWarning()
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->HideBossWarning();
+	}
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
 	// 고르면 창은 닫고(커서도 숨김)
@@ -540,6 +560,18 @@ void UQuitHUDWidget::HandleElevatorScreenDark()
 
 void UQuitHUDWidget::HandleMessengerCancelRequested()
 {
+	// Esc = 미션 취소
+	CancelMessenger();
+}
+
+void UQuitHUDWidget::CancelMessenger()
+{
+	// 열려 있을 때만 알린다. (창이 닫혀 있을 때 스턴에 걸린 건 메신저와 상관없다)
+	if (!IsMessengerOpen())
+	{
+		return;
+	}
+
 	// 먼저 창을 닫고(커서도 숨김) 미션 쪽에 알린다.
 	// 닫은 뒤에 알려야, 받는 쪽에서 바로 다시 열어도 순서가 꼬이지 않는다.
 	CloseMessenger();
