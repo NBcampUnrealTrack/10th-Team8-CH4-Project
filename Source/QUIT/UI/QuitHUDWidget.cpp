@@ -155,6 +155,12 @@ void UQuitHUDWidget::SetAnger(int32 NewAnger)
 		AngerWidget->SetAnger(NewAnger);
 	}
 
+	// 포스트잇 탈출 체크리스트: 100 이상이면 "분노 게이지 100 채우기"에 줄을 긋는다. (안 든 동안에도 기억해 둔다)
+	if (PostItWidget)
+	{
+		PostItWidget->SetAngerFull(NewAnger >= QuitAnger);
+	}
+
 	// 정문 위치 표시: 들고 있고 100이 됐으면 이제 켠다.
 	RefreshGateMarker();
 
@@ -317,6 +323,12 @@ void UQuitHUDWidget::SetHoldingLetter(bool bHolding)
 		{
 			RollSlot->HideWidget();
 		}
+	}
+
+	// 포스트잇: 든 동안은 미션 목록 대신 탈출 체크리스트("분노 게이지 100 채우기" · "사직서 들고 정문으로!")를 보여 준다.
+	if (PostItWidget)
+	{
+		PostItWidget->SetHoldingLetter(bHolding);
 	}
 
 	// 사직서 알림: 내가 들었으면 "내가 들고 있어요".
