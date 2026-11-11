@@ -4,24 +4,31 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/RootMotionSource.h"
 #include "Animation/AnimMontage.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "UObject/ConstructorHelpers.h"
 #include "TimerManager.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Net/UnrealNetwork.h"
 #include "DrawDebugHelpers.h"
 #include "Item/ItemPickup.h"
+#include "FrameWork/QTGameState.h"
+#include "FrameWork/QTPlayerState.h"
+#include "FrameWork/QTGameMode.h"
 
 /** 사직서 태그 (성은 님이 정한 이름) */
 const FName AQUITCharacter::LetterTag(TEXT("QTLetter"));
 
-/** 생성자: 카메라 · 캡슐 · 회전 방식 · 메시 · 이동 속도 기본 설정 */
+/** 생성자: 카메라 · 사직서 메시 · 캡슐 · 회전 방식 · 메시 · 이동 속도 기본 설정 */
 AQUITCharacter::AQUITCharacter()
 {
 	PrimaryActorTick.bCanEverTick = false; // Tick 안 씀
@@ -46,8 +53,34 @@ AQUITCharacter::AQUITCharacter()
 	GetMesh()->SetOwnerNoSee(true);
 	GetMesh()->bCastHiddenShadow = true;
 
+	// 손에 든 사직서: 오른손(hand_r)에 붙임. 임시 모양은 엔진 큐브를 종이처럼 납작하게
+	LetterMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LetterMesh"));
+	LetterMesh->SetupAttachment(GetMesh(), TEXT("hand_r"));
+	LetterMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision); // 다른 것과 안 부딪힘
+	LetterMesh->SetCastShadow(false);
+	LetterMesh->SetOwnerNoSee(true);   // 내 화면에서는 안 보임, 다른 사람 화면에만 보임
+	LetterMesh->SetVisibility(false);  // 평소엔 숨김 (사직서 주인일 때만 보임)
+	LetterMesh->SetRelativeScale3D(FVector(0.2f, 0.28f, 0.01f)); // 약 20 × 28cm 종이
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> TempLetterMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (TempLetterMesh.Succeeded())
+	{
+		LetterMesh->SetStaticMesh(TempLetterMesh.Object);
+	}
+
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+}
+
+/** 게임 시작: 서버는 사직서 보유자 확인 시작 */
+void AQUITCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (HasAuthority())
+	{
+		GetWorldTimerManager().SetTimer(LetterCheckTimer, this, &AQUITCharacter::UpdateLetterHolder, LetterCheckInterval, true);
+	}
 }
 
 /** 블루프린트에서 바꾼 값(속도 · 카메라 위치)을 실제로 적용 */
@@ -57,6 +90,10 @@ void AQUITCharacter::OnConstruction(const FTransform& Transform)
 
 	UpdateMaxWalkSpeed();
 	FirstPersonCamera->SetRelativeLocation(FVector(EyeForwardOffset, 0.f, EyeHeight));
+
+	// 블루프린트에서 정한 손 뼈에 사직서 붙이기 (위치 · 회전 · 크기는 그대로 유지)
+	LetterMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, LetterSocketName);
+
 }
 
 /** 복제 변수 등록 */
@@ -150,9 +187,35 @@ void AQUITCharacter::Look(const FInputActionValue& Value)
 	AddControllerPitchInput(Axis.Y);
 }
 
+// ===================== 사직서 =====================
+
+/** 서버: GameState의 사직서 보유자가 내 PlayerState인지 확인 */
+void AQUITCharacter::UpdateLetterHolder()
+{
+	if (bDebugManualLetter) return; // 테스트 중엔 SetHasLetter 값 유지
+
+	const AQTGameState* GameState = GetWorld()->GetGameState<AQTGameState>();
+	if (!GameState) return;
+
+	const APlayerState* MyPlayerState = GetPlayerState();
+	const bool bNowHasLetter = MyPlayerState && GameState->get_letter_holder() == MyPlayerState;
+
+	if (bNowHasLetter != bHasLetter) // 바뀌었을 때만
+	{
+		bHasLetter = bNowHasLetter;
+		OnRep_HasLetter(); // 서버(호스트)는 OnRep이 자동으로 안 불리므로 직접 호출
+	}
+}
+
+/** 사직서 보유 상태 반영 (모든 컴퓨터): 손에 든 사직서 보이기 · 숨기기 */
+void AQUITCharacter::OnRep_HasLetter()
+{
+	LetterMesh->SetVisibility(bHasLetter);
+}
+
 // ===================== 스킬: 공통 =====================
 
-/** 스킬 사용 가능 설정 (서버) */
+/** [테스트 · 예외용] 스킬 사용 가능 직접 설정 (서버) */
 void AQUITCharacter::SetSkillsUnlocked(bool bUnlocked)
 {
 	if (HasAuthority())
@@ -161,25 +224,35 @@ void AQUITCharacter::SetSkillsUnlocked(bool bUnlocked)
 	}
 }
 
-/** 사직서 보유 설정 (서버) */
+/** [테스트용] 사직서 보유 직접 설정 (서버) */
 void AQUITCharacter::SetHasLetter(bool bInHasLetter)
 {
 	if (HasAuthority())
 	{
 		bHasLetter = bInHasLetter;
+		OnRep_HasLetter();
 	}
+}
+
+/** 스킬 풀림: 사직서가 풀렸거나, 직접 / 테스트로 켰을 때 */
+bool AQUITCharacter::AreSkillsUnlocked() const
+{
+	if (bSkillsUnlocked || bDebugUnlockSkills) return true;
+
+	const AQTGameState* GameState = GetWorld()->GetGameState<AQTGameState>();
+	return GameState && GameState->is_letter_released();
 }
 
 /** 몸통 박치기 가능: 풀림 + 사직서 없음 + 스턴 · 구르기 아님 */
 bool AQUITCharacter::CanBodySlam() const
 {
-	return (bSkillsUnlocked || bDebugUnlockSkills) && !bHasLetter && !bIsStunned && !bIsRolling;
+	return AreSkillsUnlocked() && !bHasLetter && !bIsStunned && !bIsRolling;
 }
 
 /** 구르기 가능: 풀림 + 사직서 있음 + 스턴 · 구르기 아님 */
 bool AQUITCharacter::CanRoll() const
 {
-	return (bSkillsUnlocked || bDebugUnlockSkills) && bHasLetter && !bIsStunned && !bIsRolling;
+	return AreSkillsUnlocked() && bHasLetter && !bIsStunned && !bIsRolling;
 }
 
 /** 대시: Duration 동안 Speed로 일정하게 슉 나감 (언리얼 Root Motion Source 사용) */
@@ -233,7 +306,7 @@ void AQUITCharacter::Multicast_PlayMontage_Implementation(UAnimMontage* Montage)
 /** 마우스 왼쪽 (내 컴퓨터) */
 void AQUITCharacter::HandleBodySlamPressed()
 {
-	if (!bSkillsUnlocked && !bDebugUnlockSkills) { PrintSkillDebug(TEXT("몸통 박치기: 잠김 (Debug Unlock Skills 체크 필요)")); return; }
+	if (!AreSkillsUnlocked()) { PrintSkillDebug(TEXT("몸통 박치기: 잠김 (사직서가 아직 안 풀림)")); return; }
 	if (bHasLetter) { PrintSkillDebug(TEXT("몸통 박치기: 사직서 들고 있음 → 사용 불가")); return; }
 	if (bIsStunned) { PrintSkillDebug(TEXT("몸통 박치기: 스턴 중")); return; }
 	if (bIsRolling) { PrintSkillDebug(TEXT("몸통 박치기: 구르는 중")); return; }
@@ -271,7 +344,7 @@ void AQUITCharacter::Server_BodySlam_Implementation()
 	GetWorldTimerManager().SetTimer(BodySlamHitTimer, this, &AQUITCharacter::DoBodySlamHitCheck, BodySlamHitDelay, false);
 }
 
-/** 서버: 앞쪽에 있는 다른 캐릭터 판정 → 스턴 + 신호 */
+/** 서버: 앞쪽에 있는 다른 캐릭터 판정 → 스턴 + GameMode 알림 + 신호 */
 void AQUITCharacter::DoBodySlamHitCheck()
 {
 	if (bIsStunned) return; // 판정 전에 내가 스턴 맞았으면 취소
@@ -297,9 +370,19 @@ void AQUITCharacter::DoBodySlamHitCheck()
 		AlreadyHit.Add(Victim);
 
 		if (Victim->IsRolling()) continue; // 구르는 중이면 안 맞음
-		// TODO: 사직서를 새로 주운 사람 1초 무적이 정해지면 여기서 확인
+		
 
 		Victim->ApplyStun(BodySlamStunDuration);
+
+		// 사직서 떨어뜨리기는 GameMode(성은)가 처리
+		// if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
+		// {
+		// 	GameMode->report_player_skill_hit(
+		// 		Cast<APlayerController>(GetController()),        // 친 사람
+		// 		Cast<APlayerController>(Victim->GetController())  // 맞은 사람
+		// 	);
+		// }
+
 		OnBodySlamHit.Broadcast(this, Victim);
 	}
 }
@@ -309,7 +392,7 @@ void AQUITCharacter::DoBodySlamHitCheck()
 /** Space (내 컴퓨터) */
 void AQUITCharacter::HandleRollPressed()
 {
-	if (!bSkillsUnlocked && !bDebugUnlockSkills) { PrintSkillDebug(TEXT("구르기: 잠김 (Debug Unlock Skills 체크 필요)")); return; }
+	if (!AreSkillsUnlocked()) { PrintSkillDebug(TEXT("구르기: 잠김 (사직서가 아직 안 풀림)")); return; }
 	if (!bHasLetter) { PrintSkillDebug(TEXT("구르기: 사직서 없음 → 사용 불가")); return; }
 	if (bIsStunned) { PrintSkillDebug(TEXT("구르기: 스턴 중")); return; }
 	if (bIsRolling) { PrintSkillDebug(TEXT("구르기: 이미 구르는 중")); return; }
@@ -499,11 +582,17 @@ bool AQUITCharacter::IsInPickupRange(const AActor* Target) const
 	return IsValid(Target) && GetDistanceTo(Target) <= PickupRange + ServerPickupSlack;
 }
 
-/** 서버: 사직서 줍기 시도 → 확인 후 성은 님 쪽으로 신호 */
+/** 서버: 사직서 줍기 시도 → 성은 님 GameMode에서 실제 줍기 처리 */
 void AQUITCharacter::server_try_pick_letter_Implementation(AActor* in_letter_actor)
 {
 	if (!IsInPickupRange(in_letter_actor)) return;
 	if (!in_letter_actor->ActorHasTag(LetterTag)) return;
+
+	// 실제 줍기 판정 · 보유자 기록은 GameMode(성은)
+	if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
+	{
+		GameMode->try_pick_letter(Cast<APlayerController>(GetController()), in_letter_actor);
+	}
 
 	OnLetterPickRequested.Broadcast(this, in_letter_actor);
 }

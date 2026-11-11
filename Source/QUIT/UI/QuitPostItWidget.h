@@ -8,11 +8,16 @@
 
 class UDynamicEntryBox;
 class UQuitTodoTabWidget;
+class USizeBox;
+class UTextBlock;
+class UWidget;
 
 /**
  * HUD 왼쪽 포스트잇 "오늘의 할 일" (WBP_HUD_PostIt의 부모, 담당: UI 파트)
  * - 머리줄의 층 탭(B1 · 1층 · 2층 · 3층) 중 지금 보여 주는 층에 빨간 동그라미를 친다.
  * - 그 층 미션을 받은 수만큼 줄로 만든다. 층마다 미션 수가 달라서 Dynamic Entry Box를 쓴다.
+ * - 사직서를 든 동안(SetHoldingLetter)은 층 탭 · 미션 목록 · 꼬리글 대신 탈출 체크리스트를 보여 준다.
+ *   "분노 게이지 100 채우기"(100이 되면 줄을 긋는다) + 빨간 "사직서 들고 정문으로!". 종이도 시안처럼 좁아진다.
  */
 UCLASS(Abstract)
 class QUIT_API UQuitPostItWidget : public UQuitUserWidget
@@ -25,8 +30,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetTodoList(int32 FloorIndex, const TArray<FQuitTodoEntry>& Entries);
 
+	/** 사직서를 들었는지에 따라 포스트잇을 바꾼다. 든 동안은 미션 목록 대신 탈출 체크리스트를 보여 준다.
+	 *  (미션 목록은 지우지 않고 숨기기만 해서, 놓으면 보던 목록이 그대로 다시 나온다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetHoldingLetter(bool bHolding);
+
+	/** 분노 게이지가 100이 됐는지. true면 체크리스트의 "분노 게이지 100 채우기"에 줄을 긋는다.
+	 *  사직서를 안 든 동안에도 기억해 뒀다가, 들었을 때 바로 맞는 모양으로 보여 준다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetAngerFull(bool bFull);
+
 protected:
-	/** 게임에서는 동그라미 없이, 미션 줄 없이 시작한다. */
+	/** 게임에서는 동그라미 없이, 미션 줄 없이 시작한다. 디자이너에서는 Preview Holding으로 체크리스트 모양을 미리 본다. */
 	virtual void NativePreConstruct() override;
 
 	/** 미션 줄 목록. 줄은 코드가 만든다. (WBP 안 이름: TodoList, Dynamic Entry Box) */
@@ -49,7 +64,62 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitTodoTabWidget> Tab3F;
 
+	/** 꼬리글 "엘리베이터 · 곳곳 미션은 Tab에서" (WBP 안 이름: FooterText). 사직서를 든 동안 숨긴다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> FooterText;
+
+	/** 종이 폭을 정하는 Size Box (WBP 안 이름: PaperSize). 사직서를 든 동안 HoldPaperWidth로 좁힌다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<USizeBox> PaperSize;
+
+	/** 탈출 체크리스트 묶음 (WBP 안 이름: HoldChecklist, Vertical Box). 사직서를 든 동안만 보인다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UWidget> HoldChecklist;
+
+	/** "분노 게이지 100 채우기" (WBP 안 이름: HoldAngerText) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> HoldAngerText;
+
+	/** "분노 게이지 100 채우기" 위에 긋는 가로줄 (WBP 안 이름: HoldAngerStrike). 분노 게이지 100이면 보인다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UWidget> HoldAngerStrike;
+
+	/** 사직서를 든 동안 종이 폭 (시안 320). 평소 폭은 WBP에서 PaperSize에 넣은 값을 그대로 쓴다. */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0.0"))
+	float HoldPaperWidth = 320.f;
+
+	/** 체크리스트 글자색: 아직 못 함 (#2E260A, 미션 줄 평소 색과 같음) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FLinearColor TodoColor = FLinearColor(FColor(46, 38, 10));
+
+	/** 체크리스트 글자색: 다 함 (#6B5A1E, 미션 줄 완료 색과 같음) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FLinearColor DoneColor = FLinearColor(FColor(107, 90, 30));
+
+	/** 디자이너 미리보기: 사직서를 든 모양(탈출 체크리스트)으로 보기. 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewHolding = false;
+
+	/** 디자이너 미리보기: 분노 게이지 100(줄 그은 모양)으로 보기. 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewAngerFull = true;
+
 private:
 	/** FloorIndex 탭에만 동그라미를 친다. (범위 밖 숫자면 전부 끈다) */
 	void SetFloorTab(int32 FloorIndex);
+
+	/** 기억해 둔 상태(bHoldingLetter · bAngerFull)대로 탭 · 목록 · 꼬리글 · 체크리스트 · 종이 폭을 바꾼다. */
+	void ApplyHoldState();
+
+	/** 위젯이 있으면 bShow에 따라 보이거나 숨긴다. */
+	static void SetShown(UWidget* Widget, bool bShow);
+
+	/** 지금 사직서를 든 모양인지 */
+	bool bHoldingLetter = false;
+
+	/** 분노 게이지가 100인지 (체크리스트 첫 줄에 줄을 긋는지) */
+	bool bAngerFull = false;
+
+	/** 평소 종이 폭. 처음 한 번 PaperSize에서 읽어 둔다. (음수 = 아직 안 읽음, 0 = WBP에서 폭을 정하지 않음) */
+	float NormalPaperWidth = -1.f;
 };

@@ -59,7 +59,11 @@ void UQuitNameplateComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	const float Far = FMath::Clamp((Distance - FadeStartDistance) / FMath::Max(HideDistance - FadeStartDistance, 1.f), 0.f, 1.f);
 	const float Scale = FMath::Lerp(1.f, FarScale, Far);
 
+	// 게임 화면이 어두워지는 중(엘리베이터 이동 등)이면 명찰도 같이 흐리게 한다.
+	// 명찰은 화면 공간 위젯이라 HUD처럼 화면 위에 따로 그려져서, 카메라 페이드가 저절로 먹지 않는다.
+	const float WorldFade = Camera->bEnableFading ? FMath::Clamp(Camera->FadeAmount, 0.f, 1.f) : 0.f;
+
 	Nameplate->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Nameplate->SetRenderOpacity(1.f - Far);
+	Nameplate->SetRenderOpacity((1.f - Far) * (1.f - WorldFade));
 	Nameplate->SetRenderScale(FVector2D(Scale, Scale));
-}
+}

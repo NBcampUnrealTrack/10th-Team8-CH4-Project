@@ -3,6 +3,7 @@
 #include "FrameWork/QTGameState.h"
 #include "FrameWork/QTPlayerState.h"
 #include "Blueprint/UserWidget.h"
+#include "Components/Widget.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -101,6 +102,26 @@ void AQuitHUD::SetUIInputMode()
 	FInputModeGameAndUI InputMode;
 	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock); // 마우스를 게임 창 안에 가두지 않음
 	InputMode.SetHideCursorDuringCapture(false);                        // 클릭하는 동안에도 커서를 숨기지 않음
+	PC->SetInputMode(InputMode);
+	PC->SetShowMouseCursor(true);
+}
+
+void AQuitHUD::SetUIOnlyInputMode(UWidget* FocusWidget)
+{
+	APlayerController* PC = GetOwningPlayerController();
+	if (!PC)
+	{
+		return;
+	}
+
+	// 입력은 UI에만 보낸다. 게임은 키보드 · 마우스를 못 받아서 캐릭터 이동 · 시점이 멈춘다. 커서는 보인다.
+	// 키보드는 FocusWidget이 받는다. (메신저 창의 Esc · 1 · 2 · 3)
+	FInputModeUIOnly InputMode;
+	if (FocusWidget)
+	{
+		InputMode.SetWidgetToFocus(FocusWidget->TakeWidget());
+	}
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock); // 마우스를 게임 창 안에 가두지 않음
 	PC->SetInputMode(InputMode);
 	PC->SetShowMouseCursor(true);
 }

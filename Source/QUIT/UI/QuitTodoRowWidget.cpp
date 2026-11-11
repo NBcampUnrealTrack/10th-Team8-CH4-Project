@@ -1,6 +1,7 @@
 // QuitTodoRowWidget.cpp
 #include "UI/QuitTodoRowWidget.h"
 #include "Components/TextBlock.h"
+#include "Engine/World.h"
 
 void UQuitTodoRowWidget::NativePreConstruct()
 {
@@ -47,19 +48,27 @@ void UQuitTodoRowWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
 	// 디자이너 미리보기는 멈춰 있게 하고, 완료(카운트다운 중)가 아니면 할 일이 없다.
-	if (IsDesignTime() || Entry.State != EQuitTodoState::Done || Entry.ReopenSeconds <= 0.f)
+	if (IsDesignTime() || Entry.State != EQuitTodoState::Done || ReopenAtTime <= 0.0)
 	{
 		return;
 	}
 
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 남은 초 = 다시 열리는 시각 - 지금. 빼 나가지 않고 매번 새로 계산해서, 숨어 있던 동안 지난 시간도 들어간다.
 	const int32 SecondsBefore = FMath::CeilToInt(Entry.ReopenSeconds);
-	Entry.ReopenSeconds = FMath::Max(Entry.ReopenSeconds - InDeltaTime, 0.f);
+	Entry.ReopenSeconds = FMath::Max(static_cast<float>(ReopenAtTime - World->GetTimeSeconds()), 0.f);
 
 	if (Entry.ReopenSeconds <= 0.f)
 	{
 		// 다시 열림: 평소 모양으로 돌아간다. 작은 글씨("깃충돌러 완료")는 이제 맞지 않으니 지운다.
 		Entry.State = EQuitTodoState::Open;
 		Entry.SubText = FText::GetEmpty();
+		ReopenAtTime = 0.0;
 		ApplyEntry();
 	}
 	else if (FMath::CeilToInt(Entry.ReopenSeconds) != SecondsBefore)
@@ -72,6 +81,15 @@ void UQuitTodoRowWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 void UQuitTodoRowWidget::SetEntry(const FQuitTodoEntry& InEntry)
 {
 	Entry = InEntry;
+
+	// 완료면 "몇 초 남았는지" 대신 "언제 다시 열리는지"를 기억해 둔다.
+	// 줄이 숨어 있는 동안(사직서를 든 동안 포스트잇 목록이 숨음)은 Tick이 멈추는데,
+	// 시각을 기억해 두면 다시 보일 때 그동안 지난 시간까지 맞게 계산된다. (엘리베이터 잠김 카드와 같은 방식)
+	const UWorld* World = GetWorld();
+	ReopenAtTime = (World && Entry.State == EQuitTodoState::Done && Entry.ReopenSeconds > 0.f)
+		? World->GetTimeSeconds() + Entry.ReopenSeconds
+		: 0.0;
+
 	ApplyEntry();
 }
 

@@ -8,6 +8,7 @@
 #include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
 #include "UI/QuitInteractPromptWidget.h"    // EQuitPromptKind를 쓰려고
 #include "UI/QuitElevatorWidget.h"          // FOnQuitFloorSelected를 쓰려고
+#include "UI/QuitMessengerWidget.h"         // FOnQuitMessengerCancelled를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -22,18 +23,27 @@ class UQuitGameLogWidget;
 class UQuitPostItWidget;
 class UQuitBannerWidget;
 class UQuitGateMarkerWidget;
+class UQuitElevatorTransitionWidget;
 class UTexture2D;
+class AQuitHUD;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
  * - 시간, 층, 사직서 알림, 분노 게이지, 순위, 인벤토리, 스킬 칸, 사원증, 게임 로그, 포스트잇, 상호작용 안내를 자식 위젯으로 들고 있다.
  * - 다른 코드는 이 클래스의 함수만 부르면 된다. 실제 표시는 각 칸 위젯이 한다.
- * - 사직서를 들었는지(SetHoldingLetter)에 따라 화면 상태가 바뀐다. (평소: 몸통 박치기만 / 든 동안: 몸통 박치기 잠김 + 구르기)
+ * - 사직서를 들었는지(SetHoldingLetter)에 따라 화면 상태가 바뀐다.
+ *   (평소: 몸통 박치기만 · 포스트잇 미션 목록 / 든 동안: 몸통 박치기 잠김 + 구르기 · 포스트잇 탈출 체크리스트)
  * - 사직서를 막 들었을 때(false → true)는 "사직서 획득!" 배너가 저절로 뜬다.
  * - 탈출 조건은 분노 게이지 100 + 사직서. 사직서는 게이지와 상관없이 들 수 있지만, 정문 위치 표시("1층 정문 32m")는
  *   둘 다 갖췄을 때만 켜진다. 든 채로 게이지가 100이 되는 순간에는 "퇴사 가능!" 배너가 뜬다. 정문은 QuitGate 태그가 붙은 액터.
  * - 엘리베이터 층 선택 창을 열고 닫는다(OpenElevatorPanel · CloseElevatorPanel). 고른 층은 OnElevatorFloorSelected로 알린다.
  *   누가 엘리베이터를 잡고 있으면 SetElevatorLocked로 잠김 카드를 띄우고 층 버튼을 잠근다.
+ *   층을 고르면 게임 화면이 짧게 어두워지고, 다 어두워진 뒤에 고른 층을 알린다(그 사이 순간이동이 안 보이게).
+ *   이동 중에 현재 층이 바뀌면(SetCurrentFloor) 도착으로 보고 밝아지면서 "1층 로비 · 정문" 카드를 보여 준다.
+ * - 사내 메신저 창을 열고 닫는다(OpenMessenger · CloseMessenger). 말풍선은 AddMessengerMessage로 하나씩 붙인다.
+ *   열려 있는 동안은 키보드 · 마우스를 메신저 창만 받는다(캐릭터가 못 움직임). 플레이어가 Esc로 닫으면 OnMessengerCancelled로 알린다.
+ *   답장 버튼은 SetMessengerReplies로 채우고(최대 3개), 플레이어가 고르면 OnMessengerReplySelected(번호)로 알린다.
+ *   수다 진행 "수다 ●●○ 2 / 3 · 끝까지 하면 +10"은 SetMessengerProgress로 바꾼다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -46,7 +56,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRemainingTime(float RemainingSeconds);
 
-	/** 현재 층을 바꾼다. (엘리베이터 창의 "현재 층"도 이 값으로 표시한다) */
+	/** 현재 층을 바꾼다. (엘리베이터 창의 "현재 층"도 이 값으로 표시한다)
+	 *  엘리베이터로 이동하는 중에 층이 바뀌면 도착 연출(밝아짐 + 도착 층 카드)도 띄운다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetCurrentFloor(int32 FloorIndex);
 
@@ -71,7 +82,8 @@ public:
 	void HideLetterAlert();
 
 	/** 내 분노 게이지를 바꾼다. (0 ~ 100)
-	 *  사직서를 든 채로 100이 되는 순간이면 "퇴사 가능!" 배너를 띄우고 정문 위치 표시를 켠다. */
+	 *  사직서를 든 채로 100이 되는 순간이면 "퇴사 가능!" 배너를 띄우고 정문 위치 표시를 켠다.
+	 *  100 이상이면 포스트잇 탈출 체크리스트의 "분노 게이지 100 채우기"에 줄을 긋는다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetAnger(int32 NewAnger);
 
@@ -138,7 +150,8 @@ public:
 
 	/** 내가 사직서를 들었는지에 따라 화면을 바꾼다.
 	 *  true:  몸통 박치기 잠김 · 구르기 칸 나타남 · 사직서 알림 "내가 들고 있어요" · 분노 게이지가 100이면 정문 위치 표시 켜짐
-	 *  false: 몸통 박치기 다시 사용 · 구르기 칸 숨김 · 정문 위치 표시 꺼짐
+	 *         · 포스트잇이 탈출 체크리스트("분노 게이지 100 채우기" · "사직서 들고 정문으로!")로 바뀜
+	 *  false: 몸통 박치기 다시 사용 · 구르기 칸 숨김 · 정문 위치 표시 꺼짐 · 포스트잇이 미션 목록으로 돌아옴
 	 *         (놓은 뒤 사직서가 어디 있는지는 ShowLetterOnFloor / ShowLetterHolder로 따로 바꾼다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetHoldingLetter(bool bHolding);
@@ -153,13 +166,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ShowLetterBanner();
 
-	/** 엘리베이터 창에서 층을 고르면 방송된다. (0 = B1, 1 = 1층, 2 = 2층, 3 = 3층) 창은 저절로 닫힌다.
-	 *  텔레포트하는 쪽(엘리베이터 담당)에서 바인딩한다. */
+	/** 엘리베이터 창에서 층을 고르면, 게임 화면이 다 어두워진 뒤(약 0.25초 뒤) 방송된다. (0 = B1, 1 = 1층, 2 = 2층, 3 = 3층)
+	 *  창은 고르자마자 닫힌다. 텔레포트하는 쪽(엘리베이터 담당)에서 바인딩해서, 받자마자 순간이동시키면 된다.
+	 *  도착은 따로 알릴 필요 없다. 캐릭터가 옮겨지면 HUD 매니저가 층을 다시 계산해서 SetCurrentFloor를 부른다. */
 	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
 	FOnQuitFloorSelected OnElevatorFloorSelected;
 
 	/** 엘리베이터 층 선택 창을 연다. 마우스 커서가 보이고 층을 클릭할 수 있다. (트리거 박스에 들어갈 때)
-	 *  "현재 층"은 SetCurrentFloor로, "사직서"는 ShowLetter… 함수들로 받은 층을 HUD가 기억해 두었다가 보여 준다. */
+	 *  "현재 층"은 SetCurrentFloor로, "사직서"는 ShowLetter… 함수들로 받은 층을 HUD가 기억해 두었다가 보여 준다.
+	 *  엘리베이터로 이동하는 중(화면이 어두워졌다가 밝아지는 동안)에는 열리지 않는다. 도착 카드가 떠 있으면 지우고 연다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void OpenElevatorPanel();
 
@@ -185,8 +200,48 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	bool IsElevatorLocked() const;
 
+	/** 플레이어가 Esc로 메신저 창을 닫으면 방송된다. (미션 취소) 방송될 때 창은 이미 닫혀 있고 커서도 숨겨져 있다.
+	 *  미션 담당이 바인딩해서 미션을 취소하면 된다. CloseMessenger로 닫을 때(수다 완료 · 부장에게 걸림)는 방송하지 않는다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitMessengerCancelled OnMessengerCancelled;
+
+	/** 사내 메신저 창을 연다. (미션 7: 자기 자리에서 E) 지난번 대화는 지우고 빈 대화로 연다.
+	 *  열려 있는 동안 커서가 보이고, 키보드 · 마우스는 메신저 창만 받는다. → 캐릭터가 못 움직이고, Esc를 누르면 닫힌다.
+	 *  PartnerName: 대화 상대 이름 (예: "옆 팀 김대리"). 비우면 WBP에 적어 둔 이름 그대로 */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void OpenMessenger(const FText& PartnerName);
+
+	/** 사내 메신저 창을 닫는다. 커서를 숨기고 게임 조작으로 돌아간다. (수다를 끝냈을 때 · 부장에게 걸렸을 때) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void CloseMessenger();
+
+	/** 메신저 창이 열려 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsMessengerOpen() const;
+
+	/** 메신저 대화 맨 아래에 말풍선을 붙인다. 대화가 넘치면 저절로 맨 아래로 스크롤된다. (OpenMessenger 다음에 부른다)
+	 *  bMine true = 내 말(오른쪽 파란 말풍선), false = 상대 말(왼쪽 흰 말풍선 + 동그란 프로필) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void AddMessengerMessage(const FText& Message, bool bMine);
+
+	/** 메신저에서 답장을 고르면 방송된다. (클릭 또는 1 · 2 · 3 키, 0 = 1번 답장)
+	 *  방송될 때 고른 답장은 이미 내 말풍선으로 붙어 있고, 답장 버튼은 숨겨져 있다. (두 번 고르기 방지)
+	 *  미션 담당이 바인딩해서 진행을 올리고, 상대의 다음 말(AddMessengerMessage) · 다음 답장(SetMessengerReplies)을 넣으면 된다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitReplySelected OnMessengerReplySelected;
+
+	/** 메신저 답장 버튼을 채운다. 최대 3개(1 · 2 · 3번), 남는 줄은 숨는다.
+	 *  빈 배열이면 답장을 모두 숨긴다. (상대가 말하는 중) 창을 열면 비워지니까 OpenMessenger 다음에 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetMessengerReplies(const TArray<FText>& Replies);
+
+	/** 메신저 수다 진행을 바꾼다. 예: (2, 3, 10) → "수다 ●●○ 2 / 3 · 끝까지 하면 +10"
+	 *  Total이 0이면 진행 표시를 숨긴다. 창을 열면 비워지니까 OpenMessenger 다음에 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetMessengerProgress(int32 Done, int32 Total, int32 Reward);
+
 protected:
-	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트를 연결한다. */
+	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택을 연결한다. */
 	virtual void NativeOnInitialized() override;
 
 	/** 디자이너와 게임 둘 다에서 불린다. 디자이너에서는 미리보기 상태를, 게임에서는 기억해 둔 상태를 칠한다. */
@@ -252,6 +307,14 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitElevatorWidget> ElevatorWidget;
 
+	/** 사내 메신저 창. 평소엔 숨어 있다. 화면 전체를 덮는다. (WBP_HUD 안 이름: MessengerWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitMessengerWidget> MessengerWidget;
+
+	/** 엘리베이터 이동 연출(화면 어두워짐 + 도착 층 카드). 화면 전체를 덮고 맨 위에 둔다. (WBP_HUD 안 이름: ElevatorTransition) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitElevatorTransitionWidget> ElevatorTransition;
+
 	/** 사직서 배너 제목 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText LetterBannerTitle = FText::FromString(TEXT("사직서 획득!"));
@@ -277,9 +340,20 @@ protected:
 	bool bPreviewHoldingLetter = false;
 
 private:
-	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 OnElevatorFloorSelected로 알린다. */
+	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 화면을 어둡게 한다. 고른 층은 다 어두워질 때까지 기억해 둔다. */
 	UFUNCTION()
 	void HandleElevatorFloorSelected(int32 FloorIndex);
+
+	/** 이동 연출에서 화면이 다 어두워졌을 때: 기억해 둔 층을 OnElevatorFloorSelected로 알린다. */
+	void HandleElevatorScreenDark();
+
+	/** 메신저 창에서 Esc를 눌렀을 때: 창을 닫고(커서도 숨김) OnMessengerCancelled로 알린다. */
+	UFUNCTION()
+	void HandleMessengerCancelRequested();
+
+	/** 메신저 창에서 답장을 골랐을 때: 그대로 OnMessengerReplySelected로 알린다. */
+	UFUNCTION()
+	void HandleMessengerReplySelected(int32 ReplyIndex);
 
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);
@@ -289,6 +363,9 @@ private:
 
 	/** true: 마우스 커서를 보이고 UI 클릭을 받는다. false: 커서를 숨기고 게임 조작으로 돌아간다. */
 	void SetCursorMode(bool bShowCursor);
+
+	/** 내 화면의 HUD 매니저(AQuitHUD). 커서 · 입력 모드를 바꿀 때 쓴다. 없으면 nullptr */
+	AQuitHUD* GetQuitHUD() const;
 
 	/** 정문 위치 표시를 탈출 조건(사직서 + 분노 게이지 100)을 갖췄을 때만 켠다. */
 	void RefreshGateMarker();
@@ -310,4 +387,7 @@ private:
 
 	/** 사직서를 내가 들고 있는지. 들고 있으면 내가 층을 옮길 때 사직서 층도 같이 바뀐다. */
 	bool bLetterWithMe = false;
+
+	/** 엘리베이터에서 고른 층. 화면이 다 어두워지면 알리고 지운다. (-1 = 고른 층 없음) */
+	int32 PendingElevatorFloor = INDEX_NONE;
 };
