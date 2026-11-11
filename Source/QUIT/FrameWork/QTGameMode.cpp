@@ -10,6 +10,8 @@
 #include "QTPlayerState.h"
 #include "Item/ItemPickup.h"
 #include "Item/ItemDefinition.h"
+#include "Item/QTConsumableEffect.h"
+
 
 AQTGameMode::AQTGameMode()
 {
@@ -90,8 +92,105 @@ void AQTGameMode::RestartPlayer(AController* NewPlayer)
 		&AQTGameMode::on_drop_item_pressed
 	);
 
+	/** Q키 일반 아이템 사용 신호를 GameMode에 연결함 **/
+	qt_character->OnUseItemPressed.AddUniqueDynamic(
+		this,
+		&AQTGameMode::on_use_item_pressed
+	);
+
 	UE_LOG(LogTemp, Log, TEXT("!! 사직서 줍기 신호 연결: %s"), *qt_character->GetName());
 }
+
+/** 서버에서 Q키 신호를 받아 일반 아이템을 사용함 **/
+void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
+{
+	
+	UE_LOG(LogTemp, Log, TEXT("!! GameMode -> Pressed Q"));
+
+	
+	if (!HasAuthority() || !IsValid(in_character))
+	{
+		return;
+	}
+
+	APlayerController* player_controller =
+		Cast<APlayerController>(in_character->GetController());
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
+	if (!IsValid(player_controller)
+		|| player_controller->GetPawn() != in_character
+		|| !IsValid(qt_game_state)
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::Playing)
+	{
+		return;
+	}
+
+	AQTPlayerState* player_state =
+		player_controller->GetPlayerState<AQTPlayerState>();
+
+	if (!IsValid(player_state)
+		|| !qt_game_state->PlayerArray.Contains(player_state)
+		|| player_state->is_general_item_drop_pending())
+	{
+		return;
+	}
+
+	UItemDefinition* held_item = player_state->get_general_item();
+	const UConsumableItemDefinition* consumable =
+		Cast<UConsumableItemDefinition>(held_item);
+
+	if (!IsValid(consumable))
+	{
+		UE_LOG(LogTemp, Log, TEXT("!! Q 사용 거부: 일반 아이템 칸이 비어 있습니다."));
+		return;
+	}
+
+	if (!consumable->EffectClass)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("!! Q 사용 거부: %s의 EffectClass가 비어 있습니다."),
+			*consumable->GetName()
+		);
+		return;
+	}
+
+	const UQTConsumableEffect* effect =
+		consumable->EffectClass->GetDefaultObject<UQTConsumableEffect>();
+
+	if (!IsValid(effect) || !effect->apply(in_character, consumable))
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("!! Q 사용 실패: %s / 아이템 유지"),
+			*consumable->GetName()
+		);
+		return;
+	}
+
+	/** 효과가 사용 가능하다고 판정된 경우에만 일반 칸을 비움 **/
+	if (!player_state->auth_consume_general_item(held_item))
+	{
+		UE_LOG(
+			LogTemp,
+			Error,
+			TEXT("!! Q 사용 후 일반 칸 비우기 실패: %s"),
+			*consumable->GetName()
+		);
+		return;
+	}
+
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("!! Q 아이템 사용 및 소모. PlayerId: %d / 아이템: %s"),
+		player_state->GetPlayerId(),
+		*consumable->GetName()
+	);
+}
+
 
 void AQTGameMode::on_letter_pick_requested(
 	AQUITCharacter* in_character,
@@ -137,12 +236,16 @@ void AQTGameMode::on_item_pick_requested(
 	AActor* in_item_actor
 )
 {
+	UE_LOG(LogTemp, Log, TEXT("!! GameMode -> 아이템 대상: %s"),
+		*GetNameSafe(in_item_actor));
+
 	if (!HasAuthority()
 		|| !IsValid(in_character)
 		|| !IsValid(in_item_actor))
 	{
 		return;
 	}
+
 
 	AItemPickup* item_pickup = Cast<AItemPickup>(in_item_actor);
 	APlayerController* player_controller =

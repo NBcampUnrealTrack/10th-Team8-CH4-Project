@@ -98,6 +98,10 @@ protected:
 	UFUNCTION()
 	void on_drop_item_pressed(AQUITCharacter* in_character);
 
+	/** 서버에서 Q키 신호를 받아 일반 아이템 효과를 실행함 **/
+	UFUNCTION()
+	void on_use_item_pressed(AQUITCharacter* in_character);
+
 	/** 서버에서 기다린 뒤 일반 아이템을 원래 위치에 다시 생성함 **/
 	void finish_general_item_drop(TWeakObjectPtr<AQTPlayerState> in_player_state);
 
