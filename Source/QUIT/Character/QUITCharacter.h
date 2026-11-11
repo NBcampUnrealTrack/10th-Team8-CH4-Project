@@ -8,6 +8,7 @@
 #include "QUITCharacter.generated.h"
 
 class UCameraComponent;
+class UStaticMeshComponent;
 class UInputMappingContext;
 class UInputAction;
 class UAnimMontage;
@@ -42,8 +43,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FQUITBodySlamSignature, AQUITCharac
  * QUIT! 회사원(플레이어) 캐릭터
  * - 1인칭 카메라, 걷기 없이 항상 뛰는 속도로 이동
  * - 키 신호: E · Q · G는 서버에서, Tab · Esc는 내 컴퓨터에서 알려 줌 (기능은 각 파트에서 연결)
- * - E 줍기: 화면 가운데 아이템을 찾아서 서버로 줍기 요청 (사직서는 QTLetter 태그로 구분)
- * - 스킬: 몸통 박치기(사직서 없는 사람), 구르기(사직서 든 사람). 일정한 속도로 슉 나가는 대시
+ * - E 줍기: 화면 가운데 아이템을 찾아서 서버로 줍기 요청
+ *   (사직서는 QTLetter 태그로 구분해서 AQTGameMode::try_pick_letter로 처리)
+ * - 사직서: QTGameState의 보유자를 따라가서 손에 사직서 표시 (다른 사람 화면에만)
+ * - 스킬: 사직서가 풀리면 사용 가능. 몸통 박치기(사직서 없는 사람), 구르기(사직서 든 사람)
  * - 상태: 스턴, 이동 속도 버프 (서버에서 걸면 모든 컴퓨터에 복제)
  * - 리슨 서버 멀티플레이 기준
  * - 담당: 종혁
@@ -57,7 +60,7 @@ class QUIT_API AQUITCharacter : public ACharacter
 public:
 	/**
 	 * 생성자. 캐릭터가 만들어질 때 한 번 실행
-	 * - 1인칭 카메라 생성, 캡슐 크기, 회전 방식, 메시 위치, 기본 이동 속도 설정
+	 * - 1인칭 카메라, 손에 든 사직서 메시 생성, 캡슐 크기, 회전 방식, 메시 위치, 기본 이동 속도 설정
 	 */
 	AQUITCharacter();
 
@@ -67,17 +70,17 @@ public:
 	// ===================== 스킬: 몸통 박치기 · 구르기 =====================
 
 	/**
-	 * 몸통 박치기 · 구르기 사용 가능 여부 설정 (서버에서만 동작)
-	 * - 사직서가 풀리는 시점에 true로 호출 (성은)
+	 * [테스트 · 예외용] 스킬 사용 가능 여부 직접 설정 (서버에서만 동작)
+	 * - 평소에는 QTGameState::is_letter_released() 가 true면 자동으로 사용 가능
 	 * @param bUnlocked  true = 사용 가능
 	 */
 	UFUNCTION(BlueprintCallable, Category = "QUIT|Skill")
 	void SetSkillsUnlocked(bool bUnlocked);
 
 	/**
-	 * 사직서 보유 여부 설정 (서버에서만 동작)
-	 * - 사직서를 주우면 true, 떨어뜨리면 false로 호출 (성은)
-	 * - true면 구르기만, false면 몸통 박치기만 사용 가능
+	 * [테스트용] 사직서 보유 여부 직접 설정 (서버에서만 동작)
+	 * - 평소에는 QTGameState의 사직서 보유자를 자동으로 따라감
+	 * - Debug Manual Letter를 체크했을 때만 이 함수로 바꾼 값이 유지됨
 	 * @param bInHasLetter  true = 사직서를 들고 있음
 	 */
 	UFUNCTION(BlueprintCallable, Category = "QUIT|Skill")
@@ -93,8 +96,8 @@ public:
 
 	/**
 	 * 몸통 박치기에 누군가 맞은 순간 (서버에서 호출됨)
-	 * - 맞은 사람이 사직서를 들고 있으면 떨어뜨리기 처리 (성은)
-	 * - 맞은 사람의 스턴은 캐릭터가 이미 처리함
+	 * - 효과음 · 로그 등에 사용 가능
+	 * - 사직서 떨어뜨리기는 AQTGameMode::report_player_skill_hit 로 따로 알림
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "QUIT|Skill")
 	FQUITBodySlamSignature OnBodySlamHit;
@@ -169,9 +172,9 @@ public:
 	FQUITPickSignature OnItemPickRequested;
 
 	/**
-	 * 사직서 줍기 요청 (서버, 성은)
-	 * - E를 눌렀을 때 화면 가운데에 QTLetter 태그 액터가 있으면 server_try_pick_letter를 거쳐 호출
-	 * - 서버에서 거리 · 태그 확인까지 끝난 상태. 실제 줍기와 줍기 가능 여부는 연결한 쪽에서 처리
+	 * 사직서 줍기 요청 (서버)
+	 * - E로 QTLetter 태그 액터를 주우려 할 때 호출 (실제 줍기는 AQTGameMode::try_pick_letter가 이미 처리)
+	 * - 효과음 · 로그 등에 사용 가능
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "QUIT|Pickup")
 	FQUITPickSignature OnLetterPickRequested;
@@ -193,7 +196,7 @@ public:
 	/**
 	 * [클라 → 서버] 사직서 줍기 시도 (성은 요청 함수)
 	 * - E로 QTLetter 태그 액터를 찾았을 때 호출됨
-	 * - 서버에서 거리 · 태그 확인 후 OnLetterPickRequested 호출
+	 * - 서버에서 거리 · 태그 확인 후 AQTGameMode::try_pick_letter 호출
 	 * @param in_letter_actor  주우려는 사직서 액터
 	 */
 	UFUNCTION(Server, Reliable)
@@ -203,6 +206,12 @@ public:
 	static const FName LetterTag;
 
 protected:
+	/**
+	 * 게임 시작 시 호출
+	 * - 서버: 사직서 보유자 확인 타이머 시작
+	 */
+	virtual void BeginPlay() override;
+
 	/**
 	 * 배치 · 스폰 · 에디터에서 값을 바꿀 때 호출
 	 * - 블루프린트에서 바꾼 RunSpeed, EyeHeight, EyeForwardOffset을 실제로 적용
@@ -234,6 +243,22 @@ protected:
 	 */
 	void Look(const FInputActionValue& Value);
 
+	// ----- 사직서 -----
+
+	/**
+	 * 사직서 보유자 확인 (서버, 타이머로 반복)
+	 * - QTGameState::get_letter_holder() 가 내 PlayerState면 사직서 있음
+	 * - 바뀌었을 때만 bHasLetter 갱신 → 모든 컴퓨터에 복제
+	 */
+	void UpdateLetterHolder();
+
+	/**
+	 * 사직서 보유 상태가 바뀌었을 때 (서버 · 호스트는 직접 호출)
+	 * - 손에 든 사직서 메시 보이기 · 숨기기
+	 */
+	UFUNCTION()
+	void OnRep_HasLetter();
+
 	// ----- 스킬 처리 -----
 
 	/** 마우스 왼쪽 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청 */
@@ -247,6 +272,13 @@ protected:
 
 	/** 구르기를 쓸 수 있는 상태인지 (풀림 + 사직서 있음 + 스턴 · 구르기 아님) */
 	bool CanRoll() const;
+
+	/**
+	 * 스킬이 풀렸는지
+	 * - QTGameState::is_letter_released() (사직서가 풀렸으면 true)
+	 * - 또는 SetSkillsUnlocked / Debug Unlock Skills로 켠 경우
+	 */
+	bool AreSkillsUnlocked() const;
 
 	/**
 	 * 대시 (서버 · 내 컴퓨터 둘 다 호출해서 반응을 빠르게)
@@ -288,7 +320,8 @@ protected:
 
 	/**
 	 * 몸통 박치기 명중 판정 (서버)
-	 * - 앞쪽 범위 안의 다른 캐릭터에게 스턴, OnBodySlamHit 신호
+	 * - 앞쪽 범위 안의 다른 캐릭터에게 스턴
+	 * - GameMode에 명중 알림 (사직서 떨어뜨리기), OnBodySlamHit 신호
 	 * - 구르는 중인 사람은 안 맞음
 	 */
 	void DoBodySlamHitCheck();
@@ -387,6 +420,15 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UCameraComponent> FirstPersonCamera;
 
+	/**
+	 * 손에 든 사직서 모양
+	 * - 사직서 주인일 때만 보임. 내 화면에서는 안 보이고 다른 사람 화면에만 보임
+	 * - 모양 교체: BP_QUITCharacter → Components → LetterMesh → Static Mesh 칸 변경
+	 * - 위치 · 크기는 뷰포트에서 조절, 붙는 손은 Details의 Parent Socket에서 변경
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Letter", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMeshComponent> LetterMesh;
+
 	/** 카메라 높이 (캡슐 중심 기준). 캐릭터 키에 맞게 조절 */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Camera")
 	float EyeHeight = 64.f;
@@ -398,6 +440,30 @@ private:
 	/** 기본 이동 속도. 걷기 없이 항상 이 속도 (Shift 달리기 없음) */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Move")
 	float RunSpeed = 600.f;
+
+	// ----- 사직서 설정 -----
+
+	/**
+	 * 사직서를 붙일 손 뼈(소켓) 이름
+	 * - 캐릭터 스켈레톤의 오른손 뼈 이름으로 바꾸기 (마네킹: hand_r)
+	 * - 스켈레톤 에셋의 Skeleton Tree에서 이름 확인
+	 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Letter")
+	FName LetterSocketName = TEXT("hand_r");
+
+	/** 사직서 보유자 확인 주기(초) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Letter")
+	float LetterCheckInterval = 0.1f;
+
+	/**
+	 * 테스트용: 체크하면 GameState 자동 확인을 끄고 SetHasLetter로 직접 켜고 끔
+	 * - 실제 사직서 없이 손 표시 · 구르기를 테스트할 때 사용
+	 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Letter")
+	bool bDebugManualLetter = false;
+
+	/** 사직서 보유자 확인 타이머 (서버) */
+	FTimerHandle LetterCheckTimer;
 
 	// ----- 몸통 박치기 설정 -----
 
@@ -455,7 +521,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
 	TObjectPtr<UAnimMontage> RollMontage;
 
-	/** 테스트용: 체크하면 SetSkillsUnlocked 호출 없이도 스킬 사용 가능 */
+	/** 테스트용: 체크하면 사직서가 안 풀려도 스킬 사용 가능 */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Skill")
 	bool bDebugUnlockSkills = false;
 
@@ -465,12 +531,12 @@ private:
 
 	// ----- 스킬 상태 -----
 
-	/** 스킬 사용 가능 여부 (서버가 바꾸고 모두에게 복제) */
+	/** 스킬 사용 가능 여부를 직접 켰는지 (서버가 바꾸고 모두에게 복제. 평소엔 안 씀) */
 	UPROPERTY(Replicated)
 	bool bSkillsUnlocked = false;
 
 	/** 사직서 보유 여부 (서버가 바꾸고 모두에게 복제) */
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_HasLetter)
 	bool bHasLetter = false;
 
 	/** 구르는 중인지 (서버가 바꾸고 모두에게 복제) */
