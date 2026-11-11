@@ -58,6 +58,13 @@ void AItemPickup::BeginPlay()
 	/** 사직서는 GameState가 풀기 전까지 보이지 않고 자동 겹침 획득도 하지 않음 (추가) **/
 	if (is_resignation_item())
 	{
+		/** 사직서 액터의 서버 이동이 클라이언트에도 전달되도록 함 **/
+		if (HasAuthority())
+		{
+			SetReplicates(true);
+			SetReplicateMovement(true);
+		}
+
 		SetActorHiddenInGame(true);
 		Mesh->SetGenerateOverlapEvents(false);
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
