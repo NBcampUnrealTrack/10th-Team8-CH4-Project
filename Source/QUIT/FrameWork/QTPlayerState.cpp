@@ -3,6 +3,8 @@
 #include "Engine/World.h"
 #include "QTGameState.h"
 #include "Net/UnrealNetwork.h"
+#include "Item/ItemDefinition.h"
+#include "Item/ItemPickup.h"
 
 void AQTPlayerState::GetLifetimeReplicatedProps(
 	TArray<FLifetimeProperty>& OutLifetimeProps
@@ -13,10 +15,9 @@ void AQTPlayerState::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(AQTPlayerState, anger_gauge);
 	DOREPLIFETIME(AQTPlayerState, quit_ready);
 	DOREPLIFETIME(AQTPlayerState, quit_ready_time);
+	DOREPLIFETIME(AQTPlayerState, general_item);
+	DOREPLIFETIME(AQTPlayerState, mission_item);
 }
-
-
-
 
 void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 {
@@ -52,7 +53,6 @@ void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 	}
 }
 
-
 void AQTPlayerState::auth_set_quit_ready(double in_ready_server_time)
 {
 	if (!HasAuthority())
@@ -84,6 +84,142 @@ bool AQTPlayerState::is_quit_ready() const
 double AQTPlayerState::get_quit_ready_time() const
 {
 	return quit_ready_time;
+}
+
+/** 서버 전용. 빈 칸에 일반 또는 미션 아이템 하나를 저장함 **/
+bool AQTPlayerState::auth_store_item(
+	UItemDefinition* in_item_definition,
+	AItemPickup* in_source_pickup
+)
+{
+	if (!HasAuthority() || !IsValid(in_item_definition))
+	{
+		return false;
+	}
+
+	switch (in_item_definition->GetCategory())
+	{
+	case EItemCategory::Consumable:
+		if (general_item
+			|| general_item_drop_pending
+			|| !IsValid(in_source_pickup)
+			|| in_source_pickup->GetWorld() != GetWorld()
+			|| in_source_pickup->GetItemDefinition() != in_item_definition)
+		{
+			return false;
+		}
+
+		/** 액터가 사라지기 전에 그 액터의 종류와 위치를 기억함 **/
+		general_item_pickup_class = in_source_pickup->GetClass();
+		general_item_spawn_transform = in_source_pickup->GetActorTransform();
+		general_item = in_item_definition;
+		return true;
+
+	case EItemCategory::Mission:
+		if (mission_item)
+		{
+			return false;
+		}
+
+		mission_item = in_item_definition;
+		return true;
+
+	case EItemCategory::Special:
+		return false;
+	}
+
+	return false;
+}
+
+/** 서버 전용. 맵 액터 제거에 실패했을 때 방금 저장한 아이템을 되돌림 **/
+void AQTPlayerState::auth_undo_item_store(UItemDefinition* in_item_definition)
+{
+	if (!HasAuthority() || !IsValid(in_item_definition))
+	{
+		return;
+	}
+
+	if (in_item_definition->GetCategory() == EItemCategory::Consumable
+		&& general_item == in_item_definition
+		&& !general_item_drop_pending)
+	{
+		general_item = nullptr;
+		general_item_pickup_class = nullptr;
+		general_item_spawn_transform = FTransform::Identity;
+	}
+	else if (in_item_definition->GetCategory() == EItemCategory::Mission
+		&& mission_item == in_item_definition)
+	{
+		mission_item = nullptr;
+	}
+}
+
+/** 서버 전용. 일반 아이템의 재등장 대기를 시작함 **/
+bool AQTPlayerState::auth_begin_general_item_drop()
+{
+	if (!HasAuthority()
+		|| general_item_drop_pending
+		|| !IsValid(general_item)
+		|| !general_item_pickup_class)
+	{
+		return false;
+	}
+
+	general_item_drop_pending = true;
+	return true;
+}
+
+/** 서버 전용. 재등장 실패 시 보유를 유지하고 대기만 끝냄 **/
+void AQTPlayerState::auth_cancel_general_item_drop()
+{
+	if (HasAuthority())
+	{
+		general_item_drop_pending = false;
+	}
+}
+
+/** 서버 전용. 재등장 성공 시 일반 아이템 칸을 비움 **/
+void AQTPlayerState::auth_complete_general_item_drop()
+{
+	if (!HasAuthority() || !general_item_drop_pending)
+	{
+		return;
+	}
+
+	general_item = nullptr;
+	general_item_pickup_class = nullptr;
+	general_item_spawn_transform = FTransform::Identity;
+	general_item_drop_pending = false;
+}
+
+/** 서버 전용. 일반 아이템을 주운 액터의 클래스를 조회함 **/
+TSubclassOf<AItemPickup> AQTPlayerState::get_general_item_pickup_class() const
+{
+	return general_item_pickup_class;
+}
+
+/** 서버 전용. 일반 아이템을 주운 액터의 원래 위치를 조회함 **/
+FTransform AQTPlayerState::get_general_item_spawn_transform() const
+{
+	return general_item_spawn_transform;
+}
+
+/** 서버·클라: 일반 아이템 재등장 대기 여부. 실제 값은 서버에서만 사용함 **/
+bool AQTPlayerState::is_general_item_drop_pending() const
+{
+	return general_item_drop_pending;
+}
+
+/** 서버·클라: 현재 일반 아이템 칸을 조회함 **/
+UItemDefinition* AQTPlayerState::get_general_item() const
+{
+	return general_item;
+}
+
+/** 서버·클라: 현재 미션 아이템 칸을 조회함 **/
+UItemDefinition* AQTPlayerState::get_mission_item() const
+{
+	return mission_item;
 }
 
 void AQTPlayerState::on_rep_anger_gauge()

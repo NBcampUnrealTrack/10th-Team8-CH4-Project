@@ -9,9 +9,9 @@ class AActor;
 class AQTGameState;
 class AQTPlayerState;
 class AQUITCharacter;
+class AItemPickup;
 
 struct FQTMatchResult;
-
 
 /** 서버용. 플레이어 매치 **/
 UCLASS()
@@ -20,7 +20,6 @@ class QUIT_API AQTGameMode : public AGameModeBase
 	GENERATED_BODY()
 
 public:
-
 	AQTGameMode();
 
 	/** 플레이어 입장 후 현재 인원과 매치 시작 조건을 확인**/
@@ -46,7 +45,6 @@ public:
 		int32 in_amount,
 		FName in_mission_id
 	);
-
 
 protected:
 	/** 기본 인원 4명 -> BP의 Class Default 에서 수정해서 테스트하세요 **/
@@ -89,9 +87,26 @@ protected:
 		AQUITCharacter* in_victim
 	);
 
+	/** 서버에서 일반·미션 아이템 E키 줍기 요청을 처리함 **/
+	UFUNCTION()
+	void on_item_pick_requested(
+		AQUITCharacter* in_character,
+		AActor* in_item_actor
+	);
+
+	/** 서버에서 G키 신호를 받아 일반 아이템 재등장을 예약함 **/
+	UFUNCTION()
+	void on_drop_item_pressed(AQUITCharacter* in_character);
+
+	/** 서버에서 기다린 뒤 일반 아이템을 원래 위치에 다시 생성함 **/
+	void finish_general_item_drop(TWeakObjectPtr<AQTPlayerState> in_player_state);
+
+	/** 테스트용 일반 아이템 원위치 재등장 대기 시간 **/
+	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
+	float general_item_respawn_delay = 0.1f;
+
 	/** 서버가 줍기 성공 시 기억하는 맵의 사직서 액터 **/
 	TWeakObjectPtr<AActor> letter_actor;
-
 
 	/** 제한 시간 확인 간격 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
