@@ -222,6 +222,22 @@ UItemDefinition* AQTPlayerState::get_mission_item() const
 	return mission_item;
 }
 
+/** 해당 MissionId의 미션 아이템을 보유 중이면 true. 판정에는 서버에서 호출함 **/
+bool AQTPlayerState::has_mission_item(FName in_mission_id) const
+{
+	if (in_mission_id.IsNone())
+	{
+		return false;
+	}
+
+	const UMissionItemDefinition* held_item =
+		Cast<UMissionItemDefinition>(mission_item.Get());
+
+	return IsValid(held_item)
+		&& held_item->GetCategory() == EItemCategory::Mission
+		&& held_item->MissionId == in_mission_id;
+}
+
 void AQTPlayerState::on_rep_anger_gauge()
 {
 	AQTGameState* qt_game_state = GetWorld()

@@ -72,6 +72,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Item")
 	UItemDefinition* get_mission_item() const;
 
+	/** 해당 MissionId의 미션 아이템을 보유 중이면 true. 판정에는 서버에서 호출함 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Item")
+	bool has_mission_item(FName in_mission_id) const;
+
 protected:
 	/** 서버·클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
 	UFUNCTION()
