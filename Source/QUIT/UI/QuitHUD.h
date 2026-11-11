@@ -10,6 +10,7 @@
 #include "QuitHUD.generated.h"
 
 class UQuitHUDWidget;
+class UWidget;
 class APlayerState;
 class AQTGameState;
 class AQTPlayerState;
@@ -43,9 +44,14 @@ public:
 	void SetGameInputMode();
 
 	/** UI 조작 모드: 커서를 보이고 UI 클릭을 받는다. 이동 같은 게임 입력도 계속 받는다.
-	 *  (엘리베이터 · 메신저 창을 열 때) */
+	 *  (엘리베이터 창을 열 때) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetUIInputMode();
+
+	/** UI 전용 모드: 커서를 보이고, 키보드 · 마우스를 UI에만 보낸다. 이동 · 시점 같은 게임 입력은 멈춘다.
+	 *  키보드는 FocusWidget이 받는다. (메신저 창을 열 때: Esc · 답장 1 · 2 · 3을 창이 받음) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetUIOnlyInputMode(UWidget* FocusWidget);
 
 	/** 지금 화면에 떠 있는 게임 HUD 위젯. 아직 안 만들어졌으면 nullptr */
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")

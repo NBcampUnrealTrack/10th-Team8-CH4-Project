@@ -14,6 +14,8 @@
 #include "UI/QuitBannerWidget.h"
 #include "UI/QuitGateMarkerWidget.h"
 #include "UI/QuitElevatorWidget.h"
+#include "UI/QuitElevatorTransitionWidget.h"
+#include "UI/QuitMessengerWidget.h"
 #include "UI/QuitHUD.h"
 #include "GameFramework/PlayerController.h"
 
@@ -38,6 +40,22 @@ void UQuitHUDWidget::NativeOnInitialized()
 	{
 		ElevatorWidget->OnFloorSelected.AddDynamic(this, &UQuitHUDWidget::HandleElevatorFloorSelected);
 	}
+
+	// 이동 연출에서 화면이 다 어두워지면 HandleElevatorScreenDark가 불리게 연결한다.
+	// (C++ 전용 델리게이트라 AddDynamic 대신 BindUObject. UFUNCTION이 아니어도 된다)
+	if (ElevatorTransition)
+	{
+		ElevatorTransition->OnScreenDark.BindUObject(this, &UQuitHUDWidget::HandleElevatorScreenDark);
+	}
+
+	// 메신저 창에서 Esc를 누르면 HandleMessengerCancelRequested가 불리게 연결한다.
+	if (MessengerWidget)
+	{
+		MessengerWidget->OnCancelRequested.AddDynamic(this, &UQuitHUDWidget::HandleMessengerCancelRequested);
+
+		// 메신저 창에서 답장을 고르면 HandleMessengerReplySelected가 불리게 연결한다.
+		MessengerWidget->OnReplySelected.AddDynamic(this, &UQuitHUDWidget::HandleMessengerReplySelected);
+	}
 }
 
 void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
@@ -53,6 +71,13 @@ void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
 
 void UQuitHUDWidget::SetCurrentFloor(int32 FloorIndex)
 {
+	// 엘리베이터로 이동하던 중에 층이 바뀌었으면 = 도착. 밝아지면서 도착 층 카드를 보여 준다.
+	// (텔레포트가 어떤 방식이든 캐릭터가 옮겨지면 HUD 매니저가 층을 다시 계산해서 여기를 부른다)
+	if (FloorIndex != CurrentFloor && ElevatorTransition && ElevatorTransition->IsMoving())
+	{
+		ElevatorTransition->NotifyArrived(FloorIndex);
+	}
+
 	// 엘리베이터 창 "현재 층"에 쓰려고 기억해 둔다.
 	CurrentFloor = FloorIndex;
 
@@ -138,6 +163,12 @@ void UQuitHUDWidget::SetAnger(int32 NewAnger)
 	if (AngerWidget)
 	{
 		AngerWidget->SetAnger(NewAnger);
+	}
+
+	// 포스트잇 탈출 체크리스트: 100 이상이면 "분노 게이지 100 채우기"에 줄을 긋는다. (안 든 동안에도 기억해 둔다)
+	if (PostItWidget)
+	{
+		PostItWidget->SetAngerFull(NewAnger >= QuitAnger);
 	}
 
 	// 정문 위치 표시: 들고 있고 100이 됐으면 이제 켠다.
@@ -304,6 +335,12 @@ void UQuitHUDWidget::SetHoldingLetter(bool bHolding)
 		}
 	}
 
+	// 포스트잇: 든 동안은 미션 목록 대신 탈출 체크리스트("분노 게이지 100 채우기" · "사직서 들고 정문으로!")를 보여 준다.
+	if (PostItWidget)
+	{
+		PostItWidget->SetHoldingLetter(bHolding);
+	}
+
 	// 사직서 알림: 내가 들었으면 "내가 들고 있어요".
 	// 놓았을 때는 사직서가 어디로 갔는지(바닥 · 다른 사람) 여기서 알 수 없으니, 다른 함수에 맡긴다.
 	if (bHolding)
@@ -346,6 +383,19 @@ void UQuitHUDWidget::OpenElevatorPanel()
 	if (!ElevatorWidget)
 	{
 		return;
+	}
+
+	// 이동 중에는 열지 않는다. 도착한 자리가 그 층 엘리베이터 트리거 안이어도
+	// 어두운 화면 위로 창 · 커서가 다시 튀어나오지 않게.
+	if (ElevatorTransition && ElevatorTransition->IsMoving())
+	{
+		return;
+	}
+
+	// 도착 카드가 아직 떠 있으면 지운다. 창에 현재 층(금색)이 나오니까, 카드가 창 위를 가릴 이유가 없다.
+	if (ElevatorTransition)
+	{
+		ElevatorTransition->HideArrival();
 	}
 
 	// 기억해 둔 지금 층 · 사직서 층을 넣고 연다.
@@ -395,11 +445,111 @@ bool UQuitHUDWidget::IsElevatorLocked() const
 	return ElevatorWidget && ElevatorWidget->IsLocked();
 }
 
+void UQuitHUDWidget::OpenMessenger(const FText& PartnerName)
+{
+	if (!MessengerWidget)
+	{
+		return;
+	}
+
+	// 지난번 대화를 지우고 연다.
+	MessengerWidget->OpenPanel(PartnerName);
+
+	// 열려 있는 동안 키보드 · 마우스는 메신저 창만 받는다. → 캐릭터가 멈추고, Esc는 메신저 창으로 간다.
+	// 자기 자리에서 수다 떠는 미션이라 못 움직이게 했다. 부장이 다가오면 Esc로 미션을 포기하고 빠져나가야 한다.
+	if (AQuitHUD* QuitHUD = GetQuitHUD())
+	{
+		QuitHUD->SetUIOnlyInputMode(MessengerWidget);
+	}
+}
+
+void UQuitHUDWidget::CloseMessenger()
+{
+	// 이미 닫혀 있으면 아무것도 안 한다. (다른 창이 커서를 쓰고 있을 수 있어서 커서도 건드리지 않음)
+	if (!MessengerWidget || !MessengerWidget->IsOpen())
+	{
+		return;
+	}
+
+	MessengerWidget->ClosePanel();
+	SetCursorMode(false);
+}
+
+bool UQuitHUDWidget::IsMessengerOpen() const
+{
+	return MessengerWidget && MessengerWidget->IsOpen();
+}
+
+void UQuitHUDWidget::AddMessengerMessage(const FText& Message, bool bMine)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->AddMessage(Message, bMine);
+	}
+}
+
+void UQuitHUDWidget::SetMessengerReplies(const TArray<FText>& Replies)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->SetReplies(Replies);
+	}
+}
+
+void UQuitHUDWidget::SetMessengerProgress(int32 Done, int32 Total, int32 Reward)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->SetProgress(Done, Total, Reward);
+	}
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
-	// 고르면 창은 닫고(커서도 숨김), 텔레포트하는 쪽에 몇 층인지 알린다.
+	// 고르면 창은 닫고(커서도 숨김)
 	CloseElevatorPanel();
+
+	// 연출 위젯이 없으면 기다릴 것 없이 바로 알린다.
+	if (!ElevatorTransition)
+	{
+		OnElevatorFloorSelected.Broadcast(FloorIndex);
+		return;
+	}
+
+	// 고른 층은 기억해 두고 게임 화면을 어둡게 한다.
+	// 다 어두워지면 HandleElevatorScreenDark에서 알린다. → 텔레포트하는 쪽이 받자마자 옮겨도 순간이동이 안 보인다.
+	PendingElevatorFloor = FloorIndex;
+	ElevatorTransition->StartMove();
+}
+
+void UQuitHUDWidget::HandleElevatorScreenDark()
+{
+	// 엘리베이터에서 고른 층이 없으면(다른 곳에서 StartMove만 부른 경우) 알릴 것도 없다.
+	if (PendingElevatorFloor == INDEX_NONE)
+	{
+		return;
+	}
+
+	// 먼저 지운 뒤 알린다. (한 번 고른 층은 한 번만 알린다)
+	const int32 FloorIndex = PendingElevatorFloor;
+	PendingElevatorFloor = INDEX_NONE;
+
+	// 텔레포트하는 쪽에 몇 층인지 알린다.
 	OnElevatorFloorSelected.Broadcast(FloorIndex);
+}
+
+void UQuitHUDWidget::HandleMessengerCancelRequested()
+{
+	// 먼저 창을 닫고(커서도 숨김) 미션 쪽에 알린다.
+	// 닫은 뒤에 알려야, 받는 쪽에서 바로 다시 열어도 순서가 꼬이지 않는다.
+	CloseMessenger();
+	OnMessengerCancelled.Broadcast();
+}
+
+void UQuitHUDWidget::HandleMessengerReplySelected(int32 ReplyIndex)
+{
+	// 고른 답장은 메신저 창이 이미 내 말풍선으로 붙였다. 여기서는 몇 번인지 밖(미션 쪽)에 알리기만 한다.
+	OnMessengerReplySelected.Broadcast(ReplyIndex);
 }
 
 void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)
@@ -419,8 +569,7 @@ void UQuitHUDWidget::RefreshElevatorFloors()
 void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
 {
 	// 커서 · 입력 모드는 HUD 매니저(AQuitHUD)가 바꾼다.
-	APlayerController* PlayerController = GetOwningPlayer();
-	AQuitHUD* QuitHUD = PlayerController ? PlayerController->GetHUD<AQuitHUD>() : nullptr;
+	AQuitHUD* QuitHUD = GetQuitHUD();
 	if (!QuitHUD)
 	{
 		return;
@@ -434,6 +583,12 @@ void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
 	{
 		QuitHUD->SetGameInputMode();
 	}
+}
+
+AQuitHUD* UQuitHUDWidget::GetQuitHUD() const
+{
+	APlayerController* PlayerController = GetOwningPlayer();
+	return PlayerController ? PlayerController->GetHUD<AQuitHUD>() : nullptr;
 }
 
 void UQuitHUDWidget::RefreshGateMarker()

@@ -53,7 +53,7 @@ struct FQuitTodoEntry
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quit|UI")
 	FText SubText;
 
-	/** 완료일 때 다시 열리기까지 남은 초 (예: 40 → "0:40 뒤 다시 열림"). 줄이 스스로 줄인다 */
+	/** 완료일 때 다시 열리기까지 남은 초 (예: 40 → "0:40 뒤 다시 열림"). 받은 순간부터 줄이 스스로 센다 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quit|UI")
 	float ReopenSeconds = 0.f;
 };
@@ -63,6 +63,8 @@ struct FQuitTodoEntry
  * - "7. 사내 메신저로 수다  +10"과 아래 작은 글씨 한 줄을 보여 준다.
  * - 지금 가능: 빨간 동그라미 / 완료: 가로줄 + 흐린 글자 + "0:40 뒤 다시 열림" 카운트다운
  * - 카운트다운이 끝나면 스스로 "열림"으로 돌아간다. (서버가 새 목록을 보내면 그걸로 바뀐다)
+ * - 남은 초를 빼 나가지 않고 "다시 열리는 시각"을 기억해서 센다. 줄이 숨어 있는 동안(사직서를 든 동안
+ *   포스트잇 목록이 숨음)은 Tick이 멈추는데, 다시 보일 때 그동안 지난 시간까지 맞게 계산된다.
  */
 UCLASS(Abstract)
 class QUIT_API UQuitTodoRowWidget : public UQuitUserWidget
@@ -78,7 +80,7 @@ protected:
 	/** 디자이너에서는 Preview State에 맞는 예시를 보여 준다. */
 	virtual void NativePreConstruct() override;
 
-	/** 완료 상태일 때만 다시 열리기까지 남은 초를 줄인다. */
+	/** 완료 상태일 때만, 다시 열리는 시각까지 남은 초를 새로 계산한다. */
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	/** "7. 사내 메신저로 수다" (WBP 안 이름: TitleText) */
@@ -129,4 +131,7 @@ private:
 
 	/** 지금 보여 주는 미션. 완료면 ReopenSeconds가 계속 줄어든다 */
 	FQuitTodoEntry Entry;
+
+	/** 다시 열리는 시각 (World 시간, 초). 0이면 세지 않는다. (완료가 아니거나 남은 초가 없음) */
+	double ReopenAtTime = 0.0;
 };
