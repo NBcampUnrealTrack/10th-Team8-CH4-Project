@@ -8,6 +8,7 @@
 #include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
 #include "UI/QuitInteractPromptWidget.h"    // EQuitPromptKind를 쓰려고
 #include "UI/QuitElevatorWidget.h"          // FOnQuitFloorSelected를 쓰려고
+#include "UI/QuitMessengerWidget.h"         // FOnQuitMessengerCancelled를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -24,6 +25,7 @@ class UQuitBannerWidget;
 class UQuitGateMarkerWidget;
 class UQuitElevatorTransitionWidget;
 class UTexture2D;
+class AQuitHUD;
 
 /**
  * 게임 중 화면 전체 위젯 (WBP_HUD의 부모, 담당: UI 파트)
@@ -38,6 +40,8 @@ class UTexture2D;
  *   누가 엘리베이터를 잡고 있으면 SetElevatorLocked로 잠김 카드를 띄우고 층 버튼을 잠근다.
  *   층을 고르면 게임 화면이 짧게 어두워지고, 다 어두워진 뒤에 고른 층을 알린다(그 사이 순간이동이 안 보이게).
  *   이동 중에 현재 층이 바뀌면(SetCurrentFloor) 도착으로 보고 밝아지면서 "1층 로비 · 정문" 카드를 보여 준다.
+ * - 사내 메신저 창을 열고 닫는다(OpenMessenger · CloseMessenger). 말풍선은 AddMessengerMessage로 하나씩 붙인다.
+ *   열려 있는 동안은 키보드 · 마우스를 메신저 창만 받는다(캐릭터가 못 움직임). 플레이어가 Esc로 닫으면 OnMessengerCancelled로 알린다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -194,8 +198,32 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	bool IsElevatorLocked() const;
 
+	/** 플레이어가 Esc로 메신저 창을 닫으면 방송된다. (미션 취소) 방송될 때 창은 이미 닫혀 있고 커서도 숨겨져 있다.
+	 *  미션 담당이 바인딩해서 미션을 취소하면 된다. CloseMessenger로 닫을 때(수다 완료 · 부장에게 걸림)는 방송하지 않는다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitMessengerCancelled OnMessengerCancelled;
+
+	/** 사내 메신저 창을 연다. (미션 7: 자기 자리에서 E) 지난번 대화는 지우고 빈 대화로 연다.
+	 *  열려 있는 동안 커서가 보이고, 키보드 · 마우스는 메신저 창만 받는다. → 캐릭터가 못 움직이고, Esc를 누르면 닫힌다.
+	 *  PartnerName: 대화 상대 이름 (예: "옆 팀 김대리"). 비우면 WBP에 적어 둔 이름 그대로 */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void OpenMessenger(const FText& PartnerName);
+
+	/** 사내 메신저 창을 닫는다. 커서를 숨기고 게임 조작으로 돌아간다. (수다를 끝냈을 때 · 부장에게 걸렸을 때) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void CloseMessenger();
+
+	/** 메신저 창이 열려 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsMessengerOpen() const;
+
+	/** 메신저 대화 맨 아래에 말풍선을 붙인다. 대화가 넘치면 저절로 맨 아래로 스크롤된다. (OpenMessenger 다음에 부른다)
+	 *  bMine true = 내 말(오른쪽 파란 말풍선), false = 상대 말(왼쪽 흰 말풍선 + 동그란 프로필) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void AddMessengerMessage(const FText& Message, bool bMine);
+
 protected:
-	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트와, 이동 연출의 "다 어두워짐" 알림을 연결한다. */
+	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc를 연결한다. */
 	virtual void NativeOnInitialized() override;
 
 	/** 디자이너와 게임 둘 다에서 불린다. 디자이너에서는 미리보기 상태를, 게임에서는 기억해 둔 상태를 칠한다. */
@@ -261,6 +289,10 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitElevatorWidget> ElevatorWidget;
 
+	/** 사내 메신저 창. 평소엔 숨어 있다. 화면 전체를 덮는다. (WBP_HUD 안 이름: MessengerWidget) */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UQuitMessengerWidget> MessengerWidget;
+
 	/** 엘리베이터 이동 연출(화면 어두워짐 + 도착 층 카드). 화면 전체를 덮고 맨 위에 둔다. (WBP_HUD 안 이름: ElevatorTransition) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitElevatorTransitionWidget> ElevatorTransition;
@@ -297,6 +329,10 @@ private:
 	/** 이동 연출에서 화면이 다 어두워졌을 때: 기억해 둔 층을 OnElevatorFloorSelected로 알린다. */
 	void HandleElevatorScreenDark();
 
+	/** 메신저 창에서 Esc를 눌렀을 때: 창을 닫고(커서도 숨김) OnMessengerCancelled로 알린다. */
+	UFUNCTION()
+	void HandleMessengerCancelRequested();
+
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);
 
@@ -305,6 +341,9 @@ private:
 
 	/** true: 마우스 커서를 보이고 UI 클릭을 받는다. false: 커서를 숨기고 게임 조작으로 돌아간다. */
 	void SetCursorMode(bool bShowCursor);
+
+	/** 내 화면의 HUD 매니저(AQuitHUD). 커서 · 입력 모드를 바꿀 때 쓴다. 없으면 nullptr */
+	AQuitHUD* GetQuitHUD() const;
 
 	/** 정문 위치 표시를 탈출 조건(사직서 + 분노 게이지 100)을 갖췄을 때만 켠다. */
 	void RefreshGateMarker();
@@ -329,4 +368,4 @@ private:
 
 	/** 엘리베이터에서 고른 층. 화면이 다 어두워지면 알리고 지운다. (-1 = 고른 층 없음) */
 	int32 PendingElevatorFloor = INDEX_NONE;
-};
+};

@@ -15,6 +15,7 @@
 #include "UI/QuitGateMarkerWidget.h"
 #include "UI/QuitElevatorWidget.h"
 #include "UI/QuitElevatorTransitionWidget.h"
+#include "UI/QuitMessengerWidget.h"
 #include "UI/QuitHUD.h"
 #include "GameFramework/PlayerController.h"
 
@@ -45,6 +46,12 @@ void UQuitHUDWidget::NativeOnInitialized()
 	if (ElevatorTransition)
 	{
 		ElevatorTransition->OnScreenDark.BindUObject(this, &UQuitHUDWidget::HandleElevatorScreenDark);
+	}
+
+	// 메신저 창에서 Esc를 누르면 HandleMessengerCancelRequested가 불리게 연결한다.
+	if (MessengerWidget)
+	{
+		MessengerWidget->OnCancelRequested.AddDynamic(this, &UQuitHUDWidget::HandleMessengerCancelRequested);
 	}
 }
 
@@ -435,6 +442,49 @@ bool UQuitHUDWidget::IsElevatorLocked() const
 	return ElevatorWidget && ElevatorWidget->IsLocked();
 }
 
+void UQuitHUDWidget::OpenMessenger(const FText& PartnerName)
+{
+	if (!MessengerWidget)
+	{
+		return;
+	}
+
+	// 지난번 대화를 지우고 연다.
+	MessengerWidget->OpenPanel(PartnerName);
+
+	// 열려 있는 동안 키보드 · 마우스는 메신저 창만 받는다. → 캐릭터가 멈추고, Esc는 메신저 창으로 간다.
+	// 자기 자리에서 수다 떠는 미션이라 못 움직이게 했다. 부장이 다가오면 Esc로 미션을 포기하고 빠져나가야 한다.
+	if (AQuitHUD* QuitHUD = GetQuitHUD())
+	{
+		QuitHUD->SetUIOnlyInputMode(MessengerWidget);
+	}
+}
+
+void UQuitHUDWidget::CloseMessenger()
+{
+	// 이미 닫혀 있으면 아무것도 안 한다. (다른 창이 커서를 쓰고 있을 수 있어서 커서도 건드리지 않음)
+	if (!MessengerWidget || !MessengerWidget->IsOpen())
+	{
+		return;
+	}
+
+	MessengerWidget->ClosePanel();
+	SetCursorMode(false);
+}
+
+bool UQuitHUDWidget::IsMessengerOpen() const
+{
+	return MessengerWidget && MessengerWidget->IsOpen();
+}
+
+void UQuitHUDWidget::AddMessengerMessage(const FText& Message, bool bMine)
+{
+	if (MessengerWidget)
+	{
+		MessengerWidget->AddMessage(Message, bMine);
+	}
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
 	// 고르면 창은 닫고(커서도 숨김)
@@ -469,6 +519,14 @@ void UQuitHUDWidget::HandleElevatorScreenDark()
 	OnElevatorFloorSelected.Broadcast(FloorIndex);
 }
 
+void UQuitHUDWidget::HandleMessengerCancelRequested()
+{
+	// 먼저 창을 닫고(커서도 숨김) 미션 쪽에 알린다.
+	// 닫은 뒤에 알려야, 받는 쪽에서 바로 다시 열어도 순서가 꼬이지 않는다.
+	CloseMessenger();
+	OnMessengerCancelled.Broadcast();
+}
+
 void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)
 {
 	LetterFloor = FloorIndex;
@@ -486,8 +544,7 @@ void UQuitHUDWidget::RefreshElevatorFloors()
 void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
 {
 	// 커서 · 입력 모드는 HUD 매니저(AQuitHUD)가 바꾼다.
-	APlayerController* PlayerController = GetOwningPlayer();
-	AQuitHUD* QuitHUD = PlayerController ? PlayerController->GetHUD<AQuitHUD>() : nullptr;
+	AQuitHUD* QuitHUD = GetQuitHUD();
 	if (!QuitHUD)
 	{
 		return;
@@ -501,6 +558,12 @@ void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
 	{
 		QuitHUD->SetGameInputMode();
 	}
+}
+
+AQuitHUD* UQuitHUDWidget::GetQuitHUD() const
+{
+	APlayerController* PlayerController = GetOwningPlayer();
+	return PlayerController ? PlayerController->GetHUD<AQuitHUD>() : nullptr;
 }
 
 void UQuitHUDWidget::RefreshGateMarker()
