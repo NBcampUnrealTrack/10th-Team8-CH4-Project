@@ -8,6 +8,8 @@
 #include "MissionActor.generated.h"
 
 class APlayerState;
+class USphereComponent;
+class AQUITCharacter;
 
 /**미션 상호작용 유형*/
 UENUM(BlueprintType)
@@ -93,6 +95,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission|Item")
 	bool bRequiresItem = false;
 
+	/**플레이어가 미션에 상호작용할 수 있는 범위*/
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission|Interaction")
+	TObjectPtr<USphereComponent> interactionSphere;
+
 	//함수 ------------------------
 
 	/** 미션 액터 생성자*/
@@ -141,5 +147,32 @@ public:
 	/** 게임 시작 시 미션 데이터 적용 */
 	virtual void BeginPlay() override;
 
+	/** 플레이어가 미션 상호작용 범위에 들어왔을 때 호출 */
+	UFUNCTION()
+	void onInteractionBeginOverlap(
+		UPrimitiveComponent* overlappedComponent,
+		AActor* otherActor,
+		UPrimitiveComponent* otherComp,
+		int32 otherBodyIndex,
+		bool bFromSweep,
+		const FHitResult& sweepResult
+	);
+
+	/** 플레이어가 미션 범위에서 나갔을 때 호출 */
+	UFUNCTION()
+	void onInteractionEndOverlap(
+		UPrimitiveComponent* overlappedComponent,
+		AActor* otherActor,
+		UPrimitiveComponent* otherComp,
+		int32 otherBodyIndex
+	);
+
+	/** 플레이어가 E키를 눌렀을 때 */
+	UFUNCTION()
+	void onInteractPressed(AQUITCharacter* character);
+
+	/** 플레이어가 E키를 뗐을 때 */
+	UFUNCTION()
+	void onInteractReleased(AQUITCharacter* character);
 
 };
