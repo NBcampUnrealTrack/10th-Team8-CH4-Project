@@ -95,6 +95,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission|Item")
 	bool bRequiresItem = false;
 
+	// 미션 수행에 필요한 아이템 ID
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName requiredItemId = NAME_None;
+
 	/**플레이어가 미션에 상호작용할 수 있는 범위*/
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission|Interaction")
 	TObjectPtr<USphereComponent> interactionSphere;
@@ -175,4 +179,7 @@ public:
 	UFUNCTION()
 	void onInteractReleased(AQUITCharacter* character);
 
+	/** 미션 수행자가 스턴에 걸렸을 때 호출 */
+	UFUNCTION()
+	void onMissionPlayerStunned(AQUITCharacter* character);
 };
