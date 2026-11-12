@@ -1,7 +1,10 @@
 #include "UI/QuitHUD.h"
 #include "UI/QuitHUDWidget.h"
+#include "UI/QuitNameplateComponent.h"
+#include "UI/QuitNameplateWidget.h"
 #include "FrameWork/QTGameState.h"
 #include "FrameWork/QTPlayerState.h"
+#include "Character/QUITCharacter.h"          // 명찰 스턴 표시에 IsStunned를 쓰려고 (캐릭터 파트)
 #include "Blueprint/UserWidget.h"
 #include "Components/Widget.h"
 #include "Engine/World.h"
@@ -151,6 +154,9 @@ void AQuitHUD::RefreshFromGame()
 	// 2. 분노 게이지를 사직서보다 먼저: 둘이 같은 순간에 바뀌어도 배너가 맞는 문장으로 뜬다.
 	RefreshMatch(GameState);
 	RefreshMyFloor();
+
+	// 머리 위 명찰은 "나"가 누군지 몰라도 된다. (내 명찰은 명찰 컴포넌트가 알아서 숨김) 그래서 내 PlayerState를 기다리기 전에 한다.
+	RefreshNameplates(GameState);
 
 	// 내 PlayerState는 클라이언트에서 조금 늦게 올 수 있다. 와야 "나"인지 알 수 있어서 그때까지 기다린다.
 	const APlayerController* PC = GetOwningPlayerController();
@@ -440,6 +446,73 @@ void AQuitHUD::RefreshBossWarning()
 	{
 		HUDWidget->HideMessengerBossWarning();
 	}
+}
+
+void AQuitHUD::RefreshNameplates(const AQTGameState* GameState)
+{
+	// BP_QuitHUD에 명찰 위젯을 안 넣었으면 명찰은 쓰지 않는다.
+	if (!NameplateWidgetClass)
+	{
+		return;
+	}
+
+	const AQTPlayerState* Holder = GameState->get_letter_holder();
+
+	for (APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		// 캐릭터가 아직 안 생겼거나 복제되기 전이면 다음 갱신 때 한다.
+		APawn* Pawn = PlayerState ? PlayerState->GetPawn() : nullptr;
+		if (!Pawn)
+		{
+			continue;
+		}
+
+		// 명찰 위젯은 명찰 컴포넌트가 시작할 때 만든다. 아직 없으면 다음 갱신 때 채운다.
+		const UQuitNameplateComponent* NameplateComponent = FindOrAddNameplate(Pawn);
+		UQuitNameplateWidget* Nameplate = NameplateComponent ? NameplateComponent->GetNameplate() : nullptr;
+		if (!Nameplate)
+		{
+			continue;
+		}
+
+		// 0.1초마다 넣지만, 명찰 위젯이 같은 값이면 다시 칠하지 않는다.
+		// 이름 · 자리 색은 사원증 · 순위와 같은 규칙(먼저 들어온 순서 = 자리 번호)이라 모든 컴퓨터에서 똑같이 보인다.
+		Nameplate->SetPlayerInfo(GetDisplayName(GameState, PlayerState), GetSeatColor(GetSeatNumber(GameState, PlayerState)));
+
+		// 사직서는 GameState의 들고 있는 사람 기준 (순위 · 사직서 알림과 같은 값)
+		Nameplate->SetHasLetter(Holder && PlayerState == Holder);
+
+		// 스턴은 캐릭터가 복제해 주는 값 (잔소리 · 몸통 박치기 · 혈당)
+		const AQUITCharacter* Character = Cast<AQUITCharacter>(Pawn);
+		Nameplate->SetStunned(Character && Character->IsStunned());
+	}
+}
+
+UQuitNameplateComponent* AQuitHUD::FindOrAddNameplate(APawn* Pawn) const
+{
+	// 캐릭터 BP에 명찰 컴포넌트를 붙여 뒀거나, 지난번에 붙였으면 그걸 쓴다.
+	if (UQuitNameplateComponent* Existing = Pawn->FindComponentByClass<UQuitNameplateComponent>())
+	{
+		return Existing;
+	}
+
+	// 붙일 위젯(BP_QuitHUD의 Nameplate Widget Class)이 없거나 붙일 자리가 없으면 안 붙인다.
+	USceneComponent* Root = Pawn->GetRootComponent();
+	if (!Root || !NameplateWidgetClass)
+	{
+		return nullptr;
+	}
+
+	// 없으면 붙인다. 이 컴퓨터 화면에만 쓰는 컴포넌트라 네트워크로 복제하지 않는다. (컴퓨터마다 자기 HUD가 따로 붙임)
+	// 화면 공간 · 크기 · 기준점(아래 가운데)은 명찰 컴포넌트 생성자가 정해 둔다. 여기서는 위젯 · 높이만 넣는다.
+	UQuitNameplateComponent* Nameplate = NewObject<UQuitNameplateComponent>(Pawn);
+	Nameplate->SetWidgetClass(NameplateWidgetClass);
+	Nameplate->SetupAttachment(Root);
+	Nameplate->SetRelativeLocation(FVector(0.f, 0.f, NameplateHeight));
+
+	// 게임 중에 만든 컴포넌트는 등록해야 동작한다. 등록하면 바로 시작(BeginPlay)하면서 명찰 위젯을 만든다.
+	Nameplate->RegisterComponent();
+	return Nameplate;
 }
 
 void AQuitHUD::AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message)
