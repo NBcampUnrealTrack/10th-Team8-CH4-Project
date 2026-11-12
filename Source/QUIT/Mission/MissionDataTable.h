@@ -52,3 +52,40 @@ struct FMissionDataTable : public FTableRowBase
     FName requiredItemId = NAME_None;
 
 };
+
+
+/** 메신저 대화 한 단계 */
+USTRUCT(BlueprintType)
+struct FMessengerStepData
+{
+    GENERATED_BODY()
+
+    // 상대방이 보내는 메시지
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FText message;
+
+    // 플레이어가 선택할 수 있는 답장 3개
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FText reply0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FText reply1;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FText reply2;
+};
+
+/** 메신저 미션의 전체 대화 데이터 */
+USTRUCT(BlueprintType)
+struct FMessengerDataTable : public FTableRowBase
+{
+    GENERATED_BODY()
+
+    // 메신저 상대 이름
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FText partnerName;
+
+    // 순서대로 진행할 대화 목록
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    TArray<FMessengerStepData> steps;
+};

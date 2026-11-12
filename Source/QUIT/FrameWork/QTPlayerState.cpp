@@ -51,6 +51,8 @@ void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 	{
 		auth_set_quit_ready(qt_game_state->GetServerWorldTimeSeconds());
 	}
+
+	ForceNetUpdate();
 }
 
 void AQTPlayerState::auth_set_quit_ready(double in_ready_server_time)
@@ -69,6 +71,8 @@ void AQTPlayerState::auth_set_quit_ready(double in_ready_server_time)
 	quit_ready_time = in_ready_server_time;
 	quit_ready = true;
 	on_rep_quit_ready();
+
+	ForceNetUpdate();
 }
 
 int32 AQTPlayerState::get_anger_gauge() const
@@ -192,6 +196,25 @@ void AQTPlayerState::auth_complete_general_item_drop()
 	general_item_drop_pending = false;
 }
 
+bool AQTPlayerState::auth_consume_general_item(
+	UItemDefinition* in_expected_item
+)
+{
+	if (!HasAuthority()
+		|| general_item_drop_pending
+		|| !IsValid(in_expected_item)
+		|| general_item != in_expected_item)
+	{
+		return false;
+	}
+
+	general_item = nullptr;
+	general_item_pickup_class = nullptr;
+	general_item_spawn_transform = FTransform::Identity;
+	return true;
+}
+
+
 /** 서버 전용. 일반 아이템을 주운 액터의 클래스를 조회함 **/
 TSubclassOf<AItemPickup> AQTPlayerState::get_general_item_pickup_class() const
 {
@@ -220,6 +243,22 @@ UItemDefinition* AQTPlayerState::get_general_item() const
 UItemDefinition* AQTPlayerState::get_mission_item() const
 {
 	return mission_item;
+}
+
+/** 해당 MissionId의 미션 아이템을 보유 중이면 true. 판정에는 서버에서 호출함 **/
+bool AQTPlayerState::has_mission_item(FName in_mission_id) const
+{
+	if (in_mission_id.IsNone())
+	{
+		return false;
+	}
+
+	const UMissionItemDefinition* held_item =
+		Cast<UMissionItemDefinition>(mission_item.Get());
+
+	return IsValid(held_item)
+		&& held_item->GetCategory() == EItemCategory::Mission
+		&& held_item->MissionId == in_mission_id;
 }
 
 void AQTPlayerState::on_rep_anger_gauge()

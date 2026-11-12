@@ -44,6 +44,8 @@ class AQuitHUD;
  *   열려 있는 동안은 키보드 · 마우스를 메신저 창만 받는다(캐릭터가 못 움직임). 플레이어가 Esc로 닫으면 OnMessengerCancelled로 알린다.
  *   답장 버튼은 SetMessengerReplies로 채우고(최대 3개), 플레이어가 고르면 OnMessengerReplySelected(번호)로 알린다.
  *   수다 진행 "수다 ●●○ 2 / 3 · 끝까지 하면 +10"은 SetMessengerProgress로 바꾼다.
+ *   부장이 가까이 오면 창에 경고 띠 "부장 접근 중 · 6m"를 띄운다(ShowMessengerBossWarning). 보통은 HUD 매니저가 거리를 보고 저절로 부른다.
+ *   창이 열린 채로 스턴에 걸리면(ShowMyStun) 창이 닫히고, Esc로 닫았을 때처럼 OnMessengerCancelled로 알린다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -111,7 +113,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetMyIdCard(const FText& PlayerName, int32 SeatNumber, FLinearColor SeatColor);
 
-	/** 내 사원증에 스턴을 보여 준다. (예: "잔소리 스턴", 3초) */
+	/** 내 사원증에 스턴을 보여 준다. (예: "잔소리 스턴", 3초)
+	 *  메신저 창이 열려 있으면 창을 닫고 OnMessengerCancelled로 알린다. (스턴 동안은 수다를 못 떨어서 미션 취소) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ShowMyStun(const FText& StunName, float Seconds);
 
@@ -200,8 +203,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	bool IsElevatorLocked() const;
 
-	/** 플레이어가 Esc로 메신저 창을 닫으면 방송된다. (미션 취소) 방송될 때 창은 이미 닫혀 있고 커서도 숨겨져 있다.
-	 *  미션 담당이 바인딩해서 미션을 취소하면 된다. CloseMessenger로 닫을 때(수다 완료 · 부장에게 걸림)는 방송하지 않는다. */
+	/** 메신저 창이 수다를 다 못 끝내고 닫히면 방송된다. (미션 취소)
+	 *  플레이어가 Esc를 눌렀을 때, 창이 열린 채로 스턴에 걸렸을 때(ShowMyStun: 부장에게 걸림 · 몸통 박치기에 맞음).
+	 *  방송될 때 창은 이미 닫혀 있고 커서도 숨겨져 있다. 미션 담당이 바인딩해서 미션을 취소하면 된다. (스턴은 따로 볼 필요 없음)
+	 *  CloseMessenger로 닫을 때(수다 완료)는 방송하지 않는다. */
 	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
 	FOnQuitMessengerCancelled OnMessengerCancelled;
 
@@ -211,7 +216,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void OpenMessenger(const FText& PartnerName);
 
-	/** 사내 메신저 창을 닫는다. 커서를 숨기고 게임 조작으로 돌아간다. (수다를 끝냈을 때 · 부장에게 걸렸을 때) */
+	/** 사내 메신저 창을 닫는다. 커서를 숨기고 게임 조작으로 돌아간다. (수다를 끝냈을 때)
+	 *  이걸로 닫으면 OnMessengerCancelled는 방송하지 않는다. 스턴에 걸렸을 때는 ShowMyStun이 알아서 닫는다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void CloseMessenger();
 
@@ -239,6 +245,16 @@ public:
 	 *  Total이 0이면 진행 표시를 숨긴다. 창을 열면 비워지니까 OpenMessenger 다음에 부른다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetMessengerProgress(int32 Done, int32 Total, int32 Reward);
+
+	/** 메신저 창에 부장 경고 띠를 띄운다. Meters = 부장까지 거리(m) → "부장 접근 중 · 6m  걸리면 잔소리 스턴, 창이 닫혀요"
+	 *  거리가 바뀔 때마다 다시 부르면 숫자만 바뀐다. 창을 열면 띠는 꺼진 채로 시작한다.
+	 *  보통은 HUD 매니저가 창이 열려 있는 동안 부장(QuitBoss 태그가 붙은 액터)과의 거리를 보고 저절로 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowMessengerBossWarning(float Meters);
+
+	/** 메신저 창의 부장 경고 띠를 숨긴다. (부장이 멀어졌을 때) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideMessengerBossWarning();
 
 protected:
 	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택을 연결한다. */
@@ -347,9 +363,12 @@ private:
 	/** 이동 연출에서 화면이 다 어두워졌을 때: 기억해 둔 층을 OnElevatorFloorSelected로 알린다. */
 	void HandleElevatorScreenDark();
 
-	/** 메신저 창에서 Esc를 눌렀을 때: 창을 닫고(커서도 숨김) OnMessengerCancelled로 알린다. */
+	/** 메신저 창에서 Esc를 눌렀을 때: 미션 취소(CancelMessenger) */
 	UFUNCTION()
 	void HandleMessengerCancelRequested();
+
+	/** 메신저 창이 열려 있으면 닫고(커서도 숨김) OnMessengerCancelled로 알린다. Esc와 스턴이 같이 쓴다. */
+	void CancelMessenger();
 
 	/** 메신저 창에서 답장을 골랐을 때: 그대로 OnMessengerReplySelected로 알린다. */
 	UFUNCTION()

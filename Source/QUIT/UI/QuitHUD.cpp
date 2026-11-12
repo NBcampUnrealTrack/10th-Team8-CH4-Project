@@ -8,6 +8,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 
 // 이 파일 안에서만 쓰는 도우미
@@ -128,11 +129,19 @@ void AQuitHUD::SetUIOnlyInputMode(UWidget* FocusWidget)
 
 void AQuitHUD::RefreshFromGame()
 {
+	if (!HUDWidget)
+	{
+		return;
+	}
+
+	// 부장 경고는 GameState가 없어도 본다. (QT 게임 모드가 아닌 테스트 맵에서도 QuitBoss 태그 액터로 확인할 수 있게)
+	RefreshBossWarning();
+
 	UWorld* World = GetWorld();
 	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
 
 	// GameState가 아직 복제되지 않았거나(클라이언트 접속 직후), QT 게임 모드가 아닌 맵(테스트 키 맵)이면 넘어간다.
-	if (!HUDWidget || !GameState)
+	if (!GameState)
 	{
 		return;
 	}
@@ -388,6 +397,49 @@ void AQuitHUD::RefreshLetter(const AQTGameState* GameState, const AQTPlayerState
 	bLastLetterReleased = bReleased;
 	LastLetterState = State;
 	LastLetterHolder = Holder;
+}
+
+void AQuitHUD::RefreshBossWarning()
+{
+	// 메신저 창이 닫혀 있으면 볼 필요 없다. (창을 열면 띠는 꺼진 채로 시작하고, 열려 있는 동안만 여기서 켜고 끈다)
+	if (!bAutoBossWarning || !HUDWidget->IsMessengerOpen())
+	{
+		return;
+	}
+
+	// 부장을 아직 못 찾았으면 태그로 찾는다. 못 찾으면 다음에 또 찾는다. (부장이 나중에 생겨도 되게)
+	if (!BossActor.IsValid())
+	{
+		TArray<AActor*> FoundActors;
+		UGameplayStatics::GetAllActorsWithTag(this, BossTag, FoundActors);
+		if (FoundActors.Num() > 0)
+		{
+			BossActor = FoundActors[0];
+		}
+	}
+
+	// 내 캐릭터나 부장이 없으면 경고도 없다.
+	const APawn* MyPawn = GetOwningPawn();
+	const AActor* Boss = BossActor.Get();
+	if (!MyPawn || !Boss)
+	{
+		HUDWidget->HideMessengerBossWarning();
+		return;
+	}
+
+	// 부장까지 거리. cm → m
+	const double Meters = FVector::Dist(MyPawn->GetActorLocation(), Boss->GetActorLocation()) / 100.0;
+
+	// 가까우면 띠를 켜고 거리를 넣는다. 0.1초마다 넣어도 메신저 창이 숫자가 바뀔 때만 글자를 바꾼다.
+	// (바뀐 것만 넣는 다른 값들과 달리 매번 넣는 이유: 창을 닫았다가 바로 다시 열어도 띠가 바로 맞춰지게)
+	if (Meters <= BossWarningDistance)
+	{
+		HUDWidget->ShowMessengerBossWarning(static_cast<float>(Meters));
+	}
+	else
+	{
+		HUDWidget->HideMessengerBossWarning();
+	}
 }
 
 void AQuitHUD::AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message)
