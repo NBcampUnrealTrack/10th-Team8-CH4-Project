@@ -10,6 +10,8 @@
 class APlayerState;
 class USphereComponent;
 class AQUITCharacter;
+class UDataTable;
+class UQuitHUDWidget;
 
 /**미션 상호작용 유형*/
 UENUM(BlueprintType)
@@ -18,15 +20,16 @@ enum class EMissionType : uint8
 	Press,
 	Hold,
 	Mash,
-	Special//아이템 필요한 미션
+	Special,//아이템 필요한 미션
+	Messenger
 };
 
 UCLASS()
 class QUIT_API AMissionActor : public AActor
 {
 	GENERATED_BODY()
-	
-public:	
+
+public:
 	//변수----------------------
 
 	/**미션 이름*/
@@ -49,7 +52,7 @@ public:
 	/**쿨타임 대기 시간(초)*/
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float cooldownTime = 40.0f;
-	
+
 	/**쿨타임 타이머 핸들*/
 	FTimerHandle cooldownTimerHandle;
 
@@ -62,7 +65,7 @@ public:
 
 	/** hold 미션 타이머*/
 	FTimerHandle holdTimerHandle;
-	
+
 	/**hold 미션 완료까지 필요한 시간(초)*/
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float holdDuration = 3.0f;
@@ -71,7 +74,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	int32 mashRequiredCount = 10;
 
-	/**Mash 미션 누적 입력 횟수*/ 
+	/**Mash 미션 누적 입력 횟수*/
 	UPROPERTY(ReplicatedUsing = onRepMashPressCount,
 		BlueprintReadOnly, Category = "Mission")
 	int32 mashPressCount = 0;
@@ -91,17 +94,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Data")
 	FDataTableRowHandle missionDataRow;
 
+	/** 메신저 미션의 대사 및 답장 데이터테이블 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Messenger")
+	TObjectPtr<UDataTable> messengerDataTable = nullptr;
+
 	/**미션 수행에 아이템 필요한지 여부*/
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission|Item")
 	bool bRequiresItem = false;
 
-	// 미션 수행에 필요한 아이템 ID
+	/** 미션 수행에 필요한 아이템 ID */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName requiredItemId = NAME_None;
 
 	/**플레이어가 미션에 상호작용할 수 있는 범위*/
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission|Interaction")
 	TObjectPtr<USphereComponent> interactionSphere;
+
+	/** 메신저에서 현재 진행할 대화 단계 (0부터 시작) */
+	int32 messengerStepIndex = 0;
+
 
 	//함수 ------------------------
 
@@ -117,12 +128,12 @@ public:
 
 	/**쿨타임을 끝내는 함수*/
 	void endCooldown();
-	
+
 	/** 복제할 변수들을 등록하는 함수*/
 	virtual void GetLifetimeReplicatedProps(
 		TArray<FLifetimeProperty>& outLifetimeProps
 	) const override;
-	
+
 	/**hold 미션 시작했다가 플레이어가 진행 취소(실패)*/
 	UFUNCTION(BlueprintCallable, Category = "Mission")
 	void cancelMission(APlayerState* playerState);
@@ -182,4 +193,48 @@ public:
 	/** 미션 수행자가 스턴에 걸렸을 때 호출 */
 	UFUNCTION()
 	void onMissionPlayerStunned(AQUITCharacter* character);
+
+	/** 메신저 답장 선택 이벤트 */
+	UFUNCTION()
+	void onMessengerReplySelected(int32 replyIndex);
+
+	/** 메신저 Esc 취소 이벤트 */
+	UFUNCTION()
+	void onMessengerCancelled();
+
+	/** 클라이언트가 선택한 답장을 서버로 전달 */
+	UFUNCTION(Server, Reliable)
+	void serverSelectMessengerReply(int32 replyIndex);
+
+	/** 클라이언트가 메신저 취소 요청 */
+	UFUNCTION(Server, Reliable)
+	void serverCancelMessenger();
+
+	/** 수행자 화면에 다음 대화 표시 */
+	UFUNCTION(Client, Reliable)
+	void clientShowNextMessengerStep(
+		const FText& message,
+		const TArray<FText>& replies,
+		int32 completedSteps,
+		int32 totalSteps,
+		int32 reward
+	);
+
+	/** 수행자 화면의 메신저 종료 */
+	UFUNCTION(Client, Reliable)
+	void clientCloseMessenger();
+
+	/** 이 컴퓨터의 HUD 위젯 가져오기 */
+	UQuitHUDWidget* getLocalHUDWidget() const;
+
+protected:
+	/** 미션 수행자의 화면에 메신저 UI를 열기 */
+	UFUNCTION(Client, Reliable)
+	void clientOpenMessenger(
+		const FText& partnerName,
+		const FText& message,
+		const TArray<FText>& replies,
+		int32 totalSteps,
+		int32 reward
+	);
 };

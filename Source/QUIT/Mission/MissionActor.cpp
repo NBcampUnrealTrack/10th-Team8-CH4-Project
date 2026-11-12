@@ -10,6 +10,10 @@
 #include "Character/QUITCharacter.h"
 #include "DrawDebugHelpers.h"
 #include "EngineUtils.h"
+#include "Engine/DataTable.h"
+#include "GameFramework/PlayerController.h"
+#include "UI/QuitHUD.h"
+#include "UI/QuitHUDWidget.h"
 
 
 
@@ -195,6 +199,73 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 			}
 		}
 
+
+		else if (missionType == EMissionType::Messenger)
+		{
+			// 메신저 데이터테이블 확인
+			if (!IsValid(messengerDataTable))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("메신저 데이터테이블이 없습니다!"));
+				cancelMission(playerState);
+				return;
+			}
+
+			// 미션 수행자의 PlayerController 확인
+			APlayerController* playerController = playerState->GetPlayerController();
+
+			if (!IsValid(playerController))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("메신저 수행자의 PlayerController를 찾지 못했습니다!"));
+				cancelMission(playerState);
+				return;
+			}
+
+			// 현재 미션 ID로 메신저 데이터 조회
+			const FMessengerDataTable* messengerData =
+				messengerDataTable->FindRow<FMessengerDataTable>(
+					missionDataRow.RowName,
+					TEXT("MessengerMission")
+				);
+
+			// 대화 데이터 확인
+			if (!messengerData || messengerData->steps.IsEmpty())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("메신저 대화 데이터가 없습니다!"));
+				cancelMission(playerState);
+				return;
+			}
+
+			// 미션 수행자에게 클라이언트 RPC를 보내기 위한 소유자 설정
+			SetOwner(playerController);
+
+			messengerStepIndex = 0;
+
+			// 첫 번째 대화 데이터
+			const FMessengerStepData& firstStep = messengerData->steps[0];
+
+			// 답장 3개 준비
+			TArray<FText> replies = {
+				firstStep.reply0,
+				firstStep.reply1,
+				firstStep.reply2
+			};
+
+			UE_LOG(LogTemp, Log,
+				TEXT("메신저 데이터 확인! 상대: %s / 대화 단계: %d"),
+				*messengerData->partnerName.ToString(),
+				messengerData->steps.Num()
+			);
+
+			// 수행자 화면에 첫 대화 표시
+			clientOpenMessenger(
+				messengerData->partnerName,
+				firstStep.message,
+				replies,
+				messengerData->steps.Num(),
+				rewardScore
+			);
+		}
+
 		return;
 	}
 	else if(isMissionStarted == false && isOnCooldown == true)
@@ -208,6 +279,282 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 		return;
 	}
 }
+
+/** 미션 수행자 화면에 메신저 UI 표시 */
+void AMissionActor::clientOpenMessenger_Implementation(
+	const FText& partnerName,
+	const FText& message,
+	const TArray<FText>& replies,
+	int32 totalSteps,
+	int32 reward
+)
+{
+	// 이 RPC를 받은 클라이언트의 플레이어 컨트롤러
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	if (!IsValid(playerController))
+	{
+		return;
+	}
+
+	// 플레이어 HUD 가져오기
+	AQuitHUD* quitHUD = playerController->GetHUD<AQuitHUD>();
+
+	if (!IsValid(quitHUD))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("QuitHUD를 찾지 못했습니다!"));
+		return;
+	}
+
+	UQuitHUDWidget* hudWidget = quitHUD->GetHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("HUD 위젯을 찾지 못했습니다!"));
+		return;
+	}
+
+	// 답장 선택 이벤트 연결
+	hudWidget->OnMessengerReplySelected.AddUniqueDynamic(
+		this,
+		&AMissionActor::onMessengerReplySelected
+	);
+
+	// Esc 취소 이벤트 연결
+	hudWidget->OnMessengerCancelled.AddUniqueDynamic(
+		this,
+		&AMissionActor::onMessengerCancelled
+	);
+
+	// 메신저 창 열기
+	hudWidget->OpenMessenger(partnerName);
+
+	// 상대방 대사 표시
+	hudWidget->AddMessengerMessage(message, false);
+
+	// 답장 3개 표시
+	hudWidget->SetMessengerReplies(replies);
+
+	// 진행도 표시
+	hudWidget->SetMessengerProgress(0, totalSteps, reward);
+}
+
+
+/** 현재 컴퓨터의 HUD 위젯 가져오기 */
+UQuitHUDWidget* AMissionActor::getLocalHUDWidget() const
+{
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	if (!IsValid(playerController))
+	{
+		return nullptr;
+	}
+
+	AQuitHUD* quitHUD = playerController->GetHUD<AQuitHUD>();
+
+	return IsValid(quitHUD) ? quitHUD->GetHUDWidget() : nullptr;
+}
+
+/** 클라이언트에서 답장 버튼을 클릭했을 때 */
+void AMissionActor::onMessengerReplySelected(int32 replyIndex)
+{
+	if (missionType != EMissionType::Messenger)
+	{
+		return;
+	}
+
+	// 선택한 답장 번호를 서버로 전달
+	serverSelectMessengerReply(replyIndex);
+}
+
+/** 클라이언트에서 Esc를 눌렀을 때 */
+void AMissionActor::onMessengerCancelled()
+{
+	if (missionType != EMissionType::Messenger)
+	{
+		return;
+	}
+
+	// 서버에 미션 취소 요청
+	serverCancelMessenger();
+}
+
+/** 서버에서 답장 선택 처리 */
+void AMissionActor::serverSelectMessengerReply_Implementation(
+	int32 replyIndex)
+{
+	if (!HasAuthority() ||
+		missionType != EMissionType::Messenger ||
+		!isMissionStarted)
+	{
+		return;
+	}
+
+	// 미션 수행자 확인
+	APlayerController* playerController =
+		Cast<APlayerController>(GetOwner());
+
+	if (!IsValid(playerController) ||
+		currentMissionPlayer.Get() != playerController->PlayerState)
+	{
+		return;
+	}
+
+	// 답장 번호 유효성 확인 (0, 1, 2)
+	if (replyIndex < 0 || replyIndex > 2)
+	{
+		return;
+	}
+
+	// 메신저 데이터 확인
+	if (!IsValid(messengerDataTable))
+	{
+		cancelMission(playerController->PlayerState);
+		return;
+	}
+
+	const FMessengerDataTable* messengerData =
+		messengerDataTable->FindRow<FMessengerDataTable>(
+			missionDataRow.RowName,
+			TEXT("MessengerMission")
+		);
+
+	if (!messengerData ||
+		!messengerData->steps.IsValidIndex(messengerStepIndex))
+	{
+		cancelMission(playerController->PlayerState);
+		return;
+	}
+
+	// 실제 존재하는 답장인지 검증
+	const FMessengerStepData& currentStep =
+		messengerData->steps[messengerStepIndex];
+
+	const FText& selectedReply =
+		replyIndex == 0 ? currentStep.reply0 :
+		replyIndex == 1 ? currentStep.reply1 :
+		currentStep.reply2;
+
+	if (selectedReply.IsEmpty())
+	{
+		return;
+	}
+
+	// 답장 선택 완료: 다음 대화 단계로 이동
+	messengerStepIndex++;
+
+	UE_LOG(LogTemp, Log,
+		TEXT("메신저 진행: %d / %d"),
+		messengerStepIndex,
+		messengerData->steps.Num()
+	);
+
+	// 모든 단계 완료
+	if (messengerStepIndex >= messengerData->steps.Num())
+	{
+		completeMission();
+		return;
+	}
+
+	// 다음 대화 데이터
+	const FMessengerStepData& nextStep =
+		messengerData->steps[messengerStepIndex];
+
+	TArray<FText> replies = {
+		nextStep.reply0,
+		nextStep.reply1,
+		nextStep.reply2
+	};
+
+	// 수행자 화면에 다음 대화 전송
+	clientShowNextMessengerStep(
+		nextStep.message,
+		replies,
+		messengerStepIndex,
+		messengerData->steps.Num(),
+		rewardScore
+	);
+}
+
+/** 서버에서 Esc 취소 요청 처리 */
+void AMissionActor::serverCancelMessenger_Implementation()
+{
+	if (!HasAuthority() ||
+		missionType != EMissionType::Messenger ||
+		!isMissionStarted)
+	{
+		return;
+	}
+
+	APlayerController* playerController =
+		Cast<APlayerController>(GetOwner());
+
+	if (!IsValid(playerController) ||
+		currentMissionPlayer.Get() != playerController->PlayerState)
+	{
+		return;
+	}
+
+	cancelMission(playerController->PlayerState);
+}
+
+/** 클라이언트에 다음 대화 표시 */
+void AMissionActor::clientShowNextMessengerStep_Implementation(
+	const FText& message,
+	const TArray<FText>& replies,
+	int32 completedSteps,
+	int32 totalSteps,
+	int32 reward)
+{
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget) || !hudWidget->IsMessengerOpen())
+	{
+		return;
+	}
+
+	// 고른 답장은 기존 UI에서 자동으로 표시함
+	// 다음 상대방 대사만 추가
+	hudWidget->AddMessengerMessage(message, false);
+
+	// 다음 선택지 표시
+	hudWidget->SetMessengerReplies(replies);
+
+	// 진행도 갱신
+	hudWidget->SetMessengerProgress(
+		completedSteps,
+		totalSteps,
+		reward
+	);
+}
+
+/** 클라이언트에서 메신저 닫기 */
+void AMissionActor::clientCloseMessenger_Implementation()
+{
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		return;
+	}
+
+	// 이벤트 연결 해제
+	hudWidget->OnMessengerReplySelected.RemoveDynamic(
+		this,
+		&AMissionActor::onMessengerReplySelected
+	);
+
+	hudWidget->OnMessengerCancelled.RemoveDynamic(
+		this,
+		&AMissionActor::onMessengerCancelled
+	);
+
+	// 메신저 UI 종료
+	hudWidget->CloseMessenger();
+}
+
 
 void AMissionActor::completeMission()//	미션 완료 함수
 {
@@ -265,6 +612,14 @@ void AMissionActor::completeMission()//	미션 완료 함수
 			beforeGauge,
 			afterGauge,
 			rewardScore);
+
+		// 메신저 미션 완료 시 UI 종료
+		if (missionType == EMissionType::Messenger)
+		{
+			clientCloseMessenger();
+			messengerStepIndex = 0;
+			SetOwner(nullptr);
+		}
 
 		// 미션 수행자 정보 초기화 시킴
 		currentMissionPlayer.Reset();
@@ -331,7 +686,8 @@ void AMissionActor::cancelMission(APlayerState* playerState)
 	}
 	/**hold 인지 mash 인지 확인*/
 	if (missionType != EMissionType::Hold &&
-		missionType != EMissionType::Mash)
+		missionType != EMissionType::Mash&&
+		missionType != EMissionType::Messenger)
 	{
 		return;
 	}
@@ -360,6 +716,27 @@ void AMissionActor::cancelMission(APlayerState* playerState)
 
 	/** 미션 상태 초기화 */
 	isMissionStarted = false;
+	currentMissionPlayer.Reset();
+
+	/** 미션 상태 초기화 */
+	isMissionStarted = false;
+
+	// 메신저 취소 시 수행자 화면 정리
+	if (missionType == EMissionType::Messenger)
+	{
+		APlayerController* playerController =
+			Cast<APlayerController>(GetOwner());
+
+		if (IsValid(playerController) &&
+			playerController->PlayerState == playerState)
+		{
+			clientCloseMessenger();
+			SetOwner(nullptr);
+		}
+
+		messengerStepIndex = 0;
+	}
+
 	currentMissionPlayer.Reset();
 
 	UE_LOG(LogTemp, Log, TEXT("미션 취소!"));
@@ -683,7 +1060,9 @@ void AMissionActor::onInteractionBeginOverlap(
 		}
 
 		// Hold 미션이 진행 중일 때만 처리
-		if (missionType != EMissionType::Hold || !isMissionStarted)
+		if ((missionType != EMissionType::Hold &&
+			missionType != EMissionType::Messenger) ||
+			!isMissionStarted)
 		{
 			return;
 		}
@@ -708,8 +1087,6 @@ void AMissionActor::onInteractionBeginOverlap(
 		// 기존 미션 취소 함수 호출
 		cancelMission(playerState);
 	}
-
-
 
 
 
