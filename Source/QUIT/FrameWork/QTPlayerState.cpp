@@ -51,6 +51,8 @@ void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 	{
 		auth_set_quit_ready(qt_game_state->GetServerWorldTimeSeconds());
 	}
+
+	ForceNetUpdate();
 }
 
 void AQTPlayerState::auth_set_quit_ready(double in_ready_server_time)
@@ -69,6 +71,8 @@ void AQTPlayerState::auth_set_quit_ready(double in_ready_server_time)
 	quit_ready_time = in_ready_server_time;
 	quit_ready = true;
 	on_rep_quit_ready();
+
+	ForceNetUpdate();
 }
 
 int32 AQTPlayerState::get_anger_gauge() const
