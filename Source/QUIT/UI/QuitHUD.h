@@ -10,7 +10,10 @@
 #include "QuitHUD.generated.h"
 
 class UQuitHUDWidget;
+class UQuitNameplateComponent;
+class UQuitNameplateWidget;
 class UWidget;
+class APawn;
 class APlayerState;
 class AQTGameState;
 class AQTPlayerState;
@@ -27,6 +30,9 @@ class AQTPlayerState;
 	접속 직후나 GameState가 늦게 오면 이벤트를 놓칠 수 있다. 복제된 값은 언제 읽어도 최신이라 놓칠 일이 없다.
   - 메신저 창이 열려 있는 동안 부장(BossTag 태그가 붙은 액터)과의 거리를 보고,
 	BossWarningDistance 안이면 메신저에 부장 경고 띠 "부장 접근 중 · 6m"를 띄운다.
+  - 모든 회사원 캐릭터 머리 위 명찰에 이름 · 자리 색 · 사직서 · 스턴을 넣는다. (0.1초마다, 바뀐 것만 다시 칠함)
+	캐릭터에 명찰 컴포넌트가 없으면 이 컴퓨터에서만 보이는 명찰을 HUD가 직접 붙인다. → 캐릭터 BP를 고치지 않아도 된다.
+	(내 캐릭터 명찰은 명찰 컴포넌트가 숨긴다. 내 정보는 사원증에 있어서)
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -109,6 +115,16 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Game", meta = (ClampMin = "0.0"))
 	float BossWarningDistance = 15.f;
 
+	/** 머리 위 명찰 위젯. BP_QuitHUD에서 WBP_Nameplate를 넣는다. 비워 두면 명찰을 쓰지 않는다.
+	 *  캐릭터에 명찰 컴포넌트(QuitNameplateComponent)가 없으면 이 위젯으로 명찰을 붙인다. 있으면 그걸 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Nameplate")
+	TSubclassOf<UQuitNameplateWidget> NameplateWidgetClass;
+
+	/** HUD가 붙이는 명찰의 높이(cm). 캐릭터 가운데(캡슐 중심)에서 위로. 명찰의 아래 끝이 이 높이에 온다.
+	 *  캐릭터 키에 맞춰 BP_QuitHUD에서 조절한다. (캐릭터 BP에 직접 붙인 명찰은 그 컴포넌트 위치를 따른다) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Nameplate")
+	float NameplateHeight = 120.f;
+
 private:
 	/** 게임 값을 읽어서 바뀐 것만 HUD에 넣는다. RefreshInterval마다 불린다. */
 	void RefreshFromGame();
@@ -127,6 +143,12 @@ private:
 
 	/** 메신저 창이 열려 있으면 부장과의 거리를 보고 경고 띠를 켜고 끈다. GameState가 없어도 돈다. */
 	void RefreshBossWarning();
+
+	/** 모든 회사원 명찰에 이름 · 자리 색 · 사직서 · 스턴을 넣는다. 명찰이 없는 캐릭터에는 붙인다. */
+	void RefreshNameplates(const AQTGameState* GameState);
+
+	/** 캐릭터의 명찰 컴포넌트. 없으면 이 컴퓨터에서만 보이는 명찰을 붙여서 돌려준다. (NameplateWidgetClass가 비어 있으면 붙이지 않음) */
+	UQuitNameplateComponent* FindOrAddNameplate(APawn* Pawn) const;
 
 	/** 게임 로그 한 줄. 처음 한 번 다 읽기 전에는 남기지 않는다. (접속하자마자 지난 일이 쏟아지지 않게) */
 	void AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message);

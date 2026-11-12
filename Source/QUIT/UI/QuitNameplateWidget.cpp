@@ -6,6 +6,12 @@
 
 void UQuitNameplateWidget::SetPlayerInfo(const FText& PlayerName, FLinearColor SeatColor)
 {
+	// 같은 값이면 다시 칠하지 않는다. (HUD 매니저가 0.1초마다 넣어서)
+	if (CurrentName.EqualTo(PlayerName) && CurrentSeatColor.Equals(SeatColor))
+	{
+		return;
+	}
+
 	CurrentName = PlayerName;
 	CurrentSeatColor = SeatColor;
 	ApplyState();
@@ -13,12 +19,22 @@ void UQuitNameplateWidget::SetPlayerInfo(const FText& PlayerName, FLinearColor S
 
 void UQuitNameplateWidget::SetHasLetter(bool bHasLetter)
 {
+	if (bCurrentHasLetter == bHasLetter)
+	{
+		return;
+	}
+
 	bCurrentHasLetter = bHasLetter;
 	ApplyState();
 }
 
 void UQuitNameplateWidget::SetStunned(bool bStunned)
 {
+	if (bCurrentStunned == bStunned)
+	{
+		return;
+	}
+
 	bCurrentStunned = bStunned;
 	ApplyState();
 }
