@@ -48,7 +48,7 @@ void UQuitMessengerWidget::NativePreConstruct()
 
 	if (IsDesignTime())
 	{
-		// 디자이너: 미리보기 대화 · 답장 · 진행을 깔아서 시안과 비교해 본다. Preview Open을 끄면 숨긴다.
+		// 디자이너: 미리보기 대화 · 답장 · 진행 · 부장 경고를 깔아서 시안과 비교해 본다. Preview Open을 끄면 숨긴다.
 		if (ChatList)
 		{
 			ChatList->Reset();
@@ -62,8 +62,26 @@ void UQuitMessengerWidget::NativePreConstruct()
 		}
 		SetReplies(PreviewReplies);
 		SetProgress(PreviewProgressDone, PreviewProgressTotal, PreviewProgressReward);
+
+		// 부장 경고 띠: Preview Boss Warning대로. 거리 글자는 매번 새로 쓴다. (Boss Warning Format을 고쳐도 바로 보이게)
+		ShownBossMeters = INDEX_NONE;
+		if (bPreviewBossWarning)
+		{
+			ShowBossWarning(PreviewBossMeters);
+		}
+		else
+		{
+			HideBossWarning();
+		}
+
 		SetVisibility(bPreviewOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		return;
+	}
+
+	// 게임: 부장 경고 띠는 꺼진 채로 시작한다. (WBP에서는 보이게 만들어 둬도 된다)
+	if (BossWarningBar)
+	{
+		BossWarningBar->SetVisibility(bBossWarningShown ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	// 게임: 닫혀 있으면 숨긴다. (처음엔 닫힌 채로 시작)
@@ -86,6 +104,9 @@ void UQuitMessengerWidget::OpenPanel(const FText& PartnerName)
 	// 답장 · 진행도 비운다. 미션 쪽이 SetReplies · SetProgress로 채운다.
 	ClearReplies();
 	SetProgress(0, 0, 0);
+
+	// 부장 경고도 끈 채로 연다. 부장이 가까이 있으면 HUD 매니저가 0.1초 안에 다시 띄운다.
+	HideBossWarning();
 
 	// 대화 상대 이름. 비워서 넘기면 WBP에 적어 둔 이름으로
 	if (PartnerNameText)
@@ -205,6 +226,29 @@ void UQuitMessengerWidget::SetProgress(int32 Done, int32 Total, int32 Reward)
 	}
 }
 
+void UQuitMessengerWidget::ShowBossWarning(float Meters)
+{
+	// 거리는 m 단위로 반올림한다. HUD 매니저가 0.1초마다 불러도, 숫자가 그대로면 글자를 다시 쓰지 않는다.
+	const int32 RoundedMeters = FMath::Max(0, FMath::RoundToInt32(Meters));
+	if (BossWarningText && RoundedMeters != ShownBossMeters)
+	{
+		ShownBossMeters = RoundedMeters;
+		BossWarningText->SetText(FText::Format(BossWarningFormat, FText::AsNumber(RoundedMeters)));
+	}
+
+	SetBossWarningVisible(true);
+}
+
+void UQuitMessengerWidget::HideBossWarning()
+{
+	SetBossWarningVisible(false);
+}
+
+bool UQuitMessengerWidget::IsBossWarningShown() const
+{
+	return bBossWarningShown;
+}
+
 void UQuitMessengerWidget::ShowWidget()
 {
 	SetVisibility(ESlateVisibility::Visible);
@@ -309,6 +353,25 @@ void UQuitMessengerWidget::PaintDot(UWidget* Dot, bool bDone) const
 	Brush.OutlineSettings.Width = bDone ? 0.f : DotRingWidth;
 
 	DotImage->SetBrush(Brush);
+}
+
+void UQuitMessengerWidget::SetBossWarningVisible(bool bVisible)
+{
+	const bool bChanged = (bVisible != bBossWarningShown);
+	bBossWarningShown = bVisible;
+
+	// 숨길 때는 Collapsed: 띠 자리(36)까지 비워서 본문이 위로 붙는다. (Hidden이면 빈 줄이 남는다)
+	if (BossWarningBar)
+	{
+		BossWarningBar->SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
+	// 띠가 나타나거나 사라지면 대화 칸 높이가 바뀐다. 맨 아래 말풍선이 띠에 밀려 가려지지 않게 다시 맨 아래로 내린다.
+	// 바뀔 때만 내린다. 0.1초마다 내리면 위로 올려서 지난 대화를 볼 수가 없다.
+	if (bChanged && ChatScroll && !IsDesignTime())
+	{
+		ChatScroll->ScrollToEnd();
+	}
 }
 
 int32 UQuitMessengerWidget::GetReplyIndexFromKey(const FKey& Key)
