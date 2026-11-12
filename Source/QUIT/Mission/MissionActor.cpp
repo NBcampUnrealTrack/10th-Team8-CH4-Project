@@ -16,6 +16,7 @@
 #include "UI/QuitHUDWidget.h"
 #include "UI/QuitInteractPromptWidget.h"
 #include "GameFramework/GameStateBase.h"
+#include "FrameWork/QTGameMode.h"
 
 
 
@@ -646,6 +647,20 @@ void AMissionActor::completeMission()//	미션 완료 함수
 
 		/**분노 게이지에 보상 점수 추가*/
 		playerState->auth_add_anger_gauge(rewardScore);
+
+		// ⭐ 기존 코드를 지우고 여기에 넣기!
+		if (bRequiresItem)
+		{
+			AQTGameMode* gameMode = GetWorld()->GetAuthGameMode<AQTGameMode>();
+
+			if (IsValid(gameMode))
+			{
+				gameMode->report_mission_item_completed(
+					playerState,
+					requiredItemId
+				);
+			}
+		}
 
 		/**미션 보상 받은 후 분노 게이지*/
 		const int32 afterGauge = playerState->get_anger_gauge();
