@@ -29,7 +29,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	int32 get_anger_gauge() const;
 
-	/** 서버·클라: 조회	하는 퇴사 가능 여부. 도달시 true **/
+	/** 서버·클라: 조회하는 퇴사 가능 여부. 도달시 true **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	bool is_quit_ready() const;
 
@@ -79,6 +79,16 @@ public:
 	/** 서버 전용. 방금 사용한 일반 아이템을 칸에서 제거함 **/
 	bool auth_consume_general_item(UItemDefinition* in_expected_item);
 
+	/**
+	 * 서버 전용. 요구 ID의 미션 아이템을 소모하고,
+	 * 재스폰에 필요한 DA·액터 클래스·원래 위치를 반환함.
+	 */
+	bool auth_take_mission_item(
+		FName in_required_item_id,
+		UItemDefinition*& out_item_definition,
+		TSubclassOf<AItemPickup>& out_pickup_class,
+		FTransform& out_spawn_transform
+	);
 
 protected:
 	/** 서버·클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
@@ -119,4 +129,10 @@ protected:
 	/** 재등장 대기 중 같은 칸의 G 처리를 막음. 서버에서만 사용함 **/
 	bool general_item_drop_pending = false;
 
+	/** 미션 아이템을 주운 맵 액터의 클래스. 서버에서만 사용함 **/
+	UPROPERTY()
+	TSubclassOf<AItemPickup> mission_item_pickup_class;
+
+	/** 미션 아이템을 주운 맵 액터의 원래 위치. 서버에서만 사용함 **/
+	FTransform mission_item_spawn_transform;
 };

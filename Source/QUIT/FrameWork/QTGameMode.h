@@ -10,8 +10,26 @@ class AQTGameState;
 class AQTPlayerState;
 class AQUITCharacter;
 class AItemPickup;
+class UItemDefinition;
 
 struct FQTMatchResult;
+
+/** 서버가 미션 아이템 재스폰 전까지 보관하는 작업 정보 **/
+USTRUCT()
+struct FQTMissionItemRespawnJob
+{
+	GENERATED_BODY()
+
+	int32 job_id = INDEX_NONE;
+
+	UPROPERTY()
+	TObjectPtr<UItemDefinition> item_definition = nullptr;
+
+	UPROPERTY()
+	TSubclassOf<AItemPickup> pickup_class;
+
+	FTransform spawn_transform = FTransform::Identity;
+};
 
 /** 서버용. 플레이어 매치 **/
 UCLASS()
@@ -48,6 +66,16 @@ public:
 		AQTPlayerState* in_player,
 		int32 in_amount,
 		FName in_mission_id
+	);
+
+	/**
+	 * 서버 전용. 아이템 필요 미션의 성공 확정 시 호출할 API.
+	 * 요구 ID의 미션 아이템을 소모하고 0.1초 뒤 원래 위치 재스폰을 예약함.
+	 * 현재 MissionActor에서는 아직 호출하지 않음.
+	 */
+	bool report_mission_item_completed(
+		AQTPlayerState* in_player,
+		FName in_required_item_id
 	);
 
 protected:
@@ -109,9 +137,23 @@ protected:
 	/** 서버에서 기다린 뒤 일반 아이템을 원래 위치에 다시 생성함 **/
 	void finish_general_item_drop(TWeakObjectPtr<AQTPlayerState> in_player_state);
 
+	/** 서버에서 예약한 미션 아이템을 원래 위치에 다시 생성함 **/
+	void finish_mission_item_respawn(int32 in_job_id);
+
 	/** 테스트용 일반 아이템 원위치 재등장 대기 시간 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
 	float general_item_respawn_delay = 0.1f;
+
+	/** 미션 완료로 소모한 아이템의 원위치 재등장 대기 시간 **/
+	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
+	float mission_item_respawn_delay = 0.1f;
+
+	/** 재스폰 전까지 DA 참조를 유지하고 각 아이템의 원래 위치를 보관함 **/
+	UPROPERTY()
+	TArray<FQTMissionItemRespawnJob> pending_mission_item_respawns;
+
+	/** 동시에 여러 미션 아이템이 소모되어도 작업을 구분하기 위한 번호 **/
+	int32 next_mission_item_respawn_job_id = 0;
 
 	/** 서버가 줍기 성공 시 기억하는 맵의 사직서 액터 **/
 	TWeakObjectPtr<AActor> letter_actor;

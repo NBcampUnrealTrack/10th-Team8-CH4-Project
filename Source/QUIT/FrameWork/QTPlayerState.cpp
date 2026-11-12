@@ -120,11 +120,17 @@ bool AQTPlayerState::auth_store_item(
 		return true;
 
 	case EItemCategory::Mission:
-		if (mission_item)
+		if (mission_item
+			|| !IsValid(in_source_pickup)
+			|| in_source_pickup->GetWorld() != GetWorld()
+			|| in_source_pickup->GetItemDefinition() != in_item_definition)
 		{
 			return false;
 		}
 
+		/** 같은 DA의 액터가 여러 개 있어도 주운 액터의 위치를 기억함 **/
+		mission_item_pickup_class = in_source_pickup->GetClass();
+		mission_item_spawn_transform = in_source_pickup->GetActorTransform();
 		mission_item = in_item_definition;
 		return true;
 
@@ -155,6 +161,8 @@ void AQTPlayerState::auth_undo_item_store(UItemDefinition* in_item_definition)
 		&& mission_item == in_item_definition)
 	{
 		mission_item = nullptr;
+		mission_item_pickup_class = nullptr;
+		mission_item_spawn_transform = FTransform::Identity;
 	}
 }
 
@@ -214,6 +222,36 @@ bool AQTPlayerState::auth_consume_general_item(
 	return true;
 }
 
+/** 서버 전용. 요구 ID의 미션 아이템을 소모하고 재스폰 정보를 반환함 **/
+bool AQTPlayerState::auth_take_mission_item(
+	FName in_required_item_id,
+	UItemDefinition*& out_item_definition,
+	TSubclassOf<AItemPickup>& out_pickup_class,
+	FTransform& out_spawn_transform
+)
+{
+	out_item_definition = nullptr;
+	out_pickup_class = nullptr;
+	out_spawn_transform = FTransform::Identity;
+
+	if (!HasAuthority()
+		|| !has_mission_item(in_required_item_id)
+		|| !mission_item_pickup_class)
+	{
+		return false;
+	}
+
+	out_item_definition = mission_item.Get();
+	out_pickup_class = mission_item_pickup_class;
+	out_spawn_transform = mission_item_spawn_transform;
+
+	mission_item = nullptr;
+	mission_item_pickup_class = nullptr;
+	mission_item_spawn_transform = FTransform::Identity;
+
+	ForceNetUpdate();
+	return true;
+}
 
 /** 서버 전용. 일반 아이템을 주운 액터의 클래스를 조회함 **/
 TSubclassOf<AItemPickup> AQTPlayerState::get_general_item_pickup_class() const

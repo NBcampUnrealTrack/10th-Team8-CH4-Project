@@ -441,6 +441,149 @@ void AQTGameMode::finish_general_item_drop(
 		*spawn_transform.GetLocation().ToCompactString());
 }
 
+/** 서버에서 미션 아이템을 소모하고 원위치 재스폰을 예약함 **/
+bool AQTGameMode::report_mission_item_completed(
+	AQTPlayerState* in_player,
+	FName in_required_item_id
+)
+{
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
+	if (!HasAuthority()
+		|| !IsValid(in_player)
+		|| in_required_item_id.IsNone()
+		|| !IsValid(qt_game_state)
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::Playing
+		|| in_player->GetWorld() != GetWorld()
+		|| !qt_game_state->PlayerArray.Contains(in_player))
+	{
+		return false;
+	}
+
+	UItemDefinition* item_definition = nullptr;
+	TSubclassOf<AItemPickup> pickup_class;
+	FTransform spawn_transform = FTransform::Identity;
+
+	if (!in_player->auth_take_mission_item(
+		in_required_item_id,
+		item_definition,
+		pickup_class,
+		spawn_transform))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 미션 아이템 소모 거부. PlayerId: %d / 요구 ID: %s"),
+			in_player->GetPlayerId(),
+			*in_required_item_id.ToString());
+		return false;
+	}
+
+	FQTMissionItemRespawnJob job;
+	job.job_id = next_mission_item_respawn_job_id++;
+	job.item_definition = item_definition;
+	job.pickup_class = pickup_class;
+	job.spawn_transform = spawn_transform;
+	pending_mission_item_respawns.Add(job);
+
+	FTimerHandle respawn_timer_handle;
+	FTimerDelegate respawn_delegate = FTimerDelegate::CreateUObject(
+		this,
+		&AQTGameMode::finish_mission_item_respawn,
+		job.job_id
+	);
+
+	GetWorldTimerManager().SetTimer(
+		respawn_timer_handle,
+		respawn_delegate,
+		mission_item_respawn_delay,
+		false
+	);
+
+	UE_LOG(LogTemp, Log,
+		TEXT("!! 미션 아이템 소모. PlayerId: %d / 아이템: %s / %.1f초 뒤 원위치 재등장"),
+		in_player->GetPlayerId(),
+		*item_definition->GetName(),
+		mission_item_respawn_delay);
+
+	return true;
+}
+
+/** 서버에서 예약한 미션 아이템을 원래 위치에 다시 생성함 **/
+void AQTGameMode::finish_mission_item_respawn(int32 in_job_id)
+{
+	if (!HasAuthority() || !GetWorld())
+	{
+		return;
+	}
+
+	int32 job_index = INDEX_NONE;
+	for (int32 index = 0; index < pending_mission_item_respawns.Num(); ++index)
+	{
+		if (pending_mission_item_respawns[index].job_id == in_job_id)
+		{
+			job_index = index;
+			break;
+		}
+	}
+
+	if (job_index == INDEX_NONE)
+	{
+		return;
+	}
+
+	/** 스폰이 끝날 때까지 배열에 작업을 남겨 DA 참조를 유지함 **/
+	const FQTMissionItemRespawnJob& job =
+		pending_mission_item_respawns[job_index];
+
+	UItemDefinition* item_definition = job.item_definition.Get();
+	const TSubclassOf<AItemPickup> pickup_class = job.pickup_class;
+	const FTransform spawn_transform = job.spawn_transform;
+
+	if (!IsValid(item_definition) || !pickup_class)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 미션 아이템 재등장 실패: 아이템 데이터 또는 액터 클래스가 없습니다."));
+		pending_mission_item_respawns.RemoveAt(job_index);
+		return;
+	}
+
+	/** BeginPlay 전에 ItemDefinition을 넣을 수 있도록 지연 스폰함 **/
+	AItemPickup* new_pickup = GetWorld()->SpawnActorDeferred<AItemPickup>(
+		pickup_class,
+		spawn_transform,
+		nullptr,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn
+	);
+
+	if (!IsValid(new_pickup))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 미션 아이템 재등장 실패: 액터를 생성하지 못했습니다. 아이템: %s"),
+			*item_definition->GetName());
+		pending_mission_item_respawns.RemoveAt(job_index);
+		return;
+	}
+
+	new_pickup->auth_set_item_definition(item_definition);
+	new_pickup->FinishSpawning(spawn_transform);
+
+	if (!IsValid(new_pickup) || new_pickup->IsActorBeingDestroyed())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 미션 아이템 재등장 실패: 액터 스폰을 완료하지 못했습니다. 아이템: %s"),
+			*item_definition->GetName());
+		pending_mission_item_respawns.RemoveAt(job_index);
+		return;
+	}
+
+	UE_LOG(LogTemp, Log,
+		TEXT("!! 미션 아이템 원위치 재등장. 아이템: %s / 위치: %s"),
+		*item_definition->GetName(),
+		*spawn_transform.GetLocation().ToCompactString());
+
+	pending_mission_item_respawns.RemoveAt(job_index);
+}
+
 void AQTGameMode::on_body_slam_hit(
 	AQUITCharacter* in_attacker,
 	AQUITCharacter* in_victim
