@@ -70,6 +70,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	float holdDuration = 3.0f;
 
+	/** Hold 미션이 서버에서 시작된 시각 */
+	UPROPERTY(Replicated)
+	float holdStartServerTime = 0.0f;
+
+	/** 로컬 Hold 진행도 UI 갱신 타이머 */
+	FTimerHandle holdUIUpdateTimerHandle;
+
 	/**Mash 미션 완료에 필요한 연타 횟수(초)*/
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission")
 	int32 mashRequiredCount = 10;
@@ -145,6 +152,8 @@ public:
 	/** Mash 미션 진행도를 감소시키는 함수 */
 	void decreaseMashProgress();
 
+	/** Hold 미션의 경과 시간을 계산하여 UI 진행도 갱신 */
+	void updateHoldProgressUI();
 
 
 	/** 미션 시작 상태가 클랑이언트 복제될 때 호출*/
@@ -226,6 +235,14 @@ public:
 
 	/** 이 컴퓨터의 HUD 위젯 가져오기 */
 	UQuitHUDWidget* getLocalHUDWidget() const;
+
+	/** 아이템 미보유 플레이어의 화면에만 잠금 안내 표시 */
+	UFUNCTION(NetMulticast, Reliable)
+	void multicastShowLockedMissionPrompt(
+		APlayerState* targetPlayerState,
+		const FText& displayMissionName,
+		const FText& lockedHint
+	);
 
 protected:
 	/** 미션 수행자의 화면에 메신저 UI를 열기 */
