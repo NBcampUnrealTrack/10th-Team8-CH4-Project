@@ -24,6 +24,8 @@
 #include "FrameWork/QTGameState.h"
 #include "FrameWork/QTPlayerState.h"
 #include "FrameWork/QTGameMode.h"
+#include "UI/QuitHUD.h"
+#include "UI/QuitHUDWidget.h"
 
 /** 사직서 태그 (성은 님이 정한 이름) */
 const FName AQUITCharacter::LetterTag(TEXT("QTLetter"));
@@ -70,6 +72,9 @@ AQUITCharacter::AQUITCharacter()
 
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+
+	// 몸통 박치기 스턴 이름 기본값 (BP에서 바꿀 수 있음)
+	BodySlamStunName = NSLOCTEXT("QUIT", "BodySlamStun", "몸통 박치기");
 }
 
 /** 게임 시작: 서버는 사직서 보유자 확인 시작 */
@@ -93,7 +98,6 @@ void AQUITCharacter::OnConstruction(const FTransform& Transform)
 
 	// 블루프린트에서 정한 손 뼈에 사직서 붙이기 (위치 · 회전 · 크기는 그대로 유지)
 	LetterMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, LetterSocketName);
-
 }
 
 /** 복제 변수 등록 */
@@ -317,6 +321,12 @@ void AQUITCharacter::HandleBodySlamPressed()
 
 	PrintSkillDebug(TEXT("몸통 박치기 발동"));
 
+	// 내 화면 HUD에 몸통 박치기 쿨타임 표시 (승현 UI)
+	if (UQuitHUDWidget* HUDWidget = GetMyHUDWidget())
+	{
+		HUDWidget->StartBodySlamCooldown(BodySlamCooldown);
+	}
+
 	// 클라는 서버 응답을 기다리지 않고 먼저 대시 (반응이 바로 느껴지게)
 	// 호스트는 Server_BodySlam에서 대시하므로 여기서 하면 두 번 됨
 	if (!HasAuthority())
@@ -370,18 +380,18 @@ void AQUITCharacter::DoBodySlamHitCheck()
 		AlreadyHit.Add(Victim);
 
 		if (Victim->IsRolling()) continue; // 구르는 중이면 안 맞음
-		
 
-		Victim->ApplyStun(BodySlamStunDuration);
+		// 스턴 + 맞은 사람 사원증에 "몸통 박치기" 표시
+		Victim->ApplyStun(BodySlamStunDuration, BodySlamStunName);
 
 		// 사직서 떨어뜨리기는 GameMode(성은)가 처리
-		// if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
-		// {
-		// 	GameMode->report_player_skill_hit(
-		// 		Cast<APlayerController>(GetController()),        // 친 사람
-		// 		Cast<APlayerController>(Victim->GetController())  // 맞은 사람
-		// 	);
-		// }
+		if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
+		{
+			GameMode->report_player_skill_hit(
+				Cast<APlayerController>(GetController()),        // 친 사람
+				Cast<APlayerController>(Victim->GetController())  // 맞은 사람
+			);
+		}
 
 		OnBodySlamHit.Broadcast(this, Victim);
 	}
@@ -402,6 +412,12 @@ void AQUITCharacter::HandleRollPressed()
 	LocalLastRollTime = Now;
 
 	PrintSkillDebug(TEXT("구르기 발동"));
+
+	// 내 화면 HUD에 구르기 쿨타임 표시 (승현 UI)
+	if (UQuitHUDWidget* HUDWidget = GetMyHUDWidget())
+	{
+		HUDWidget->StartRollCooldown(RollCooldown);
+	}
 
 	// 누르고 있는 이동 방향으로 구르기. 이동 키를 안 누르고 있으면 앞으로
 	FVector Dir = GetLastMovementInputVector();
@@ -445,7 +461,7 @@ void AQUITCharacter::EndRoll()
 // ===================== 상태: 스턴 =====================
 
 /** 스턴 걸기 (서버) */
-void AQUITCharacter::ApplyStun(float Duration)
+void AQUITCharacter::ApplyStun(float Duration, const FText& StunName)
 {
 	if (!HasAuthority() || Duration <= 0.f) return;
 
@@ -461,6 +477,9 @@ void AQUITCharacter::ApplyStun(float Duration)
 
 	TimerManager.SetTimer(StunTimer, this, &AQUITCharacter::EndStun, Duration, false);
 
+	// 맞은 사람 화면의 사원증에 스턴 표시 (그 사람 컴퓨터에서 실행됨)
+	Client_ShowStun(StunName, Duration);
+
 	OnStunned.Broadcast(this);
 }
 
@@ -469,6 +488,9 @@ void AQUITCharacter::EndStun()
 {
 	bIsStunned = false;
 	OnRep_IsStunned();
+
+	// 사원증의 스턴 표시 끄기
+	Client_ClearStun();
 }
 
 /** 스턴 상태 반영 (모든 컴퓨터) */
@@ -480,6 +502,36 @@ void AQUITCharacter::OnRep_IsStunned()
 	}
 	UpdateMaxWalkSpeed();
 	// 스턴 애니메이션은 애님 블루프린트에서 IsStunned()로 처리
+}
+
+// ===================== UI (승현 HUD) 연결 =====================
+
+/** 내 화면의 게임 HUD 위젯 (내 캐릭터일 때만) */
+UQuitHUDWidget* AQUITCharacter::GetMyHUDWidget() const
+{
+	if (!IsLocallyControlled()) return nullptr;
+
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const AQuitHUD* QuitHUD = PC ? PC->GetHUD<AQuitHUD>() : nullptr;
+	return QuitHUD ? QuitHUD->GetHUDWidget() : nullptr;
+}
+
+/** 스턴 맞은 사람 컴퓨터: 사원증에 스턴 표시 */
+void AQUITCharacter::Client_ShowStun_Implementation(const FText& StunName, float Seconds)
+{
+	if (UQuitHUDWidget* HUDWidget = GetMyHUDWidget())
+	{
+		HUDWidget->ShowMyStun(StunName, Seconds);
+	}
+}
+
+/** 스턴 풀린 사람 컴퓨터: 사원증 스턴 표시 끄기 */
+void AQUITCharacter::Client_ClearStun_Implementation()
+{
+	if (UQuitHUDWidget* HUDWidget = GetMyHUDWidget())
+	{
+		HUDWidget->ClearMyStun();
+	}
 }
 
 // ===================== 상태: 이동 속도 버프 =====================

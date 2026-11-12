@@ -13,6 +13,7 @@ class UInputMappingContext;
 class UInputAction;
 class UAnimMontage;
 class AQUITCharacter;
+class UQuitHUDWidget;
 
 /**
  * 서버로 보내는 키 신호용 델리게이트 (E, Q, G), 스턴 신호
@@ -48,6 +49,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FQUITBodySlamSignature, AQUITCharac
  * - 사직서: QTGameState의 보유자를 따라가서 손에 사직서 표시 (다른 사람 화면에만)
  * - 스킬: 사직서가 풀리면 사용 가능. 몸통 박치기(사직서 없는 사람), 구르기(사직서 든 사람)
  * - 상태: 스턴, 이동 속도 버프 (서버에서 걸면 모든 컴퓨터에 복제)
+ * - UI: 스킬 쿨타임 · 스턴을 내 화면 HUD(승현)에 표시
  * - 리슨 서버 멀티플레이 기준
  * - 담당: 종혁
  * ※ QUIT_API 는 프로젝트(모듈) 이름 + _API 로 맞출 것
@@ -109,10 +111,12 @@ public:
 	 * - 스턴 중에는 이동 · 스킬 사용 불가
 	 * - 이미 스턴 중이면 남은 시간과 새 시간 중 더 긴 쪽 유지
 	 * - 사용: 몸통 박치기, 부장 잔소리 등
+	 * - 스턴이 걸리면 맞은 사람 화면의 사원증에 스턴 이름 · 시간 표시 (승현 UI)
 	 * @param Duration  스턴 시간(초). 0 이하면 무시
+	 * @param StunName  사원증에 보일 스턴 이름 (예: "몸통 박치기", "잔소리 스턴")
 	 */
 	UFUNCTION(BlueprintCallable, Category = "QUIT|Status")
-	void ApplyStun(float Duration);
+	void ApplyStun(float Duration, const FText& StunName);
 
 	/** 지금 스턴 중인지 (모든 컴퓨터에서 같은 값) */
 	UFUNCTION(BlueprintPure, Category = "QUIT|Status")
@@ -261,10 +265,10 @@ protected:
 
 	// ----- 스킬 처리 -----
 
-	/** 마우스 왼쪽 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청 */
+	/** 마우스 왼쪽 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청, HUD 쿨타임 시작 */
 	void HandleBodySlamPressed();
 
-	/** Space 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청 */
+	/** Space 누름 (내 컴퓨터). 조건 · 쿨타임 확인 후 대시하고 서버로 요청, HUD 쿨타임 시작 */
 	void HandleRollPressed();
 
 	/** 몸통 박치기를 쓸 수 있는 상태인지 (풀림 + 사직서 없음 + 스턴 · 구르기 아님) */
@@ -333,6 +337,27 @@ protected:
 
 	/** 스턴 끝 (서버, 타이머) */
 	void EndStun();
+
+	// ----- UI (승현 HUD) 연결 -----
+
+	/**
+	 * 내 화면의 게임 HUD 위젯 가져오기
+	 * - 내가 조종하는 캐릭터일 때만 찾음. 아니면 nullptr
+	 * - HUD가 아직 안 만들어졌어도 nullptr
+	 */
+	UQuitHUDWidget* GetMyHUDWidget() const;
+
+	/**
+	 * [서버 → 스턴 맞은 사람 컴퓨터] 사원증에 스턴 표시
+	 * @param StunName  스턴 이름
+	 * @param Seconds   스턴 시간(초)
+	 */
+	UFUNCTION(Client, Reliable)
+	void Client_ShowStun(const FText& StunName, float Seconds);
+
+	/** [서버 → 스턴 풀린 사람 컴퓨터] 사원증의 스턴 표시 끄기 */
+	UFUNCTION(Client, Reliable)
+	void Client_ClearStun();
 
 	/** 속도 버프 끝 (서버, 타이머) */
 	void EndSpeedBuff();
@@ -424,7 +449,7 @@ private:
 	 * 손에 든 사직서 모양
 	 * - 사직서 주인일 때만 보임. 내 화면에서는 안 보이고 다른 사람 화면에만 보임
 	 * - 모양 교체: BP_QUITCharacter → Components → LetterMesh → Static Mesh 칸 변경
-	 * - 위치 · 크기는 뷰포트에서 조절, 붙는 손은 Details의 Parent Socket에서 변경
+	 * - 위치 · 크기는 뷰포트에서 조절, 붙는 손은 Class Defaults의 Letter Socket Name에서 변경
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Letter", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UStaticMeshComponent> LetterMesh;
@@ -467,7 +492,7 @@ private:
 
 	// ----- 몸통 박치기 설정 -----
 
-	/** 몸통 박치기 쿨타임(초) */
+	/** 몸통 박치기 쿨타임(초). HUD 쿨타임 표시에도 이 값을 넘김 */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
 	float BodySlamCooldown = 1.5f;
 
@@ -495,13 +520,17 @@ private:
 	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
 	float BodySlamStunDuration = 1.0f;
 
+	/** 몸통 박치기에 맞은 사람 사원증에 보일 스턴 이름 (기본: 몸통 박치기) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
+	FText BodySlamStunName;
+
 	/** 몸통 박치기 애니메이션 몽타주 (나중에 지정. 비어 있으면 재생 안 함) */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|BodySlam")
 	TObjectPtr<UAnimMontage> BodySlamMontage;
 
 	// ----- 구르기 설정 -----
 
-	/** 구르기 쿨타임(초) */
+	/** 구르기 쿨타임(초). HUD 쿨타임 표시에도 이 값을 넘김 */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Skill|Roll")
 	float RollCooldown = 2.0f;
 

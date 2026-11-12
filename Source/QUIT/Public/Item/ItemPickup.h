@@ -10,6 +10,8 @@
 class UItemDefinition;
 class UStaticMeshComponent;
 class AQTPlayerState;
+class UQTConsumableEffect;
+
 
 /**  아이템 부모 액터 */
 UCLASS(Blueprintable)

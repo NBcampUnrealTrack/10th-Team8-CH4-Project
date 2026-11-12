@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Templates/SubclassOf.h"
 #include "ItemTypes.h"
 #include "ItemDefinition.generated.h"
 
 class UStaticMesh;
 class UTexture2D;
+class UQTConsumableEffect;
 
 /**  아이템 데이터의 최상위 부모 클래스 */
 UCLASS(Abstract, BlueprintType)
@@ -78,6 +80,10 @@ public:
 	/** 효과 지속 시간(초). 0이면 즉시 효과 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable", meta = (ClampMin = "0.0"))
 	float Duration = 0.f;
+
+	/** Q 사용 시 서버에서 실행할 효과 클래스 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable")
+	TSubclassOf<UQTConsumableEffect> EffectClass;
 };
 
 /**

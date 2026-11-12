@@ -140,12 +140,16 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 		return;
 	}
 
-	// 아이템이 필요한 미션은 보유 검증전까진 시작 차단(임시차단)
+	// 아이템이 필요한 미션은 플레이어의 보유 여부를 확인
 	if (bRequiresItem)
 	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("아이템 필요미션! 인벤토리 검사 기능 연결 전"));
+		const AQTPlayerState* qtPlayerState = Cast<AQTPlayerState>(playerState);
+
+		if (!qtPlayerState || !qtPlayerState->has_mission_item(requiredItemId))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("필요한 미션 아이템이 없습니다!"));
 			return;
+		}
 	}
 
 	if (isMissionStarted == false && isOnCooldown == false)

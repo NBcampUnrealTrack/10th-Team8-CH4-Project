@@ -15,6 +15,7 @@ class AQUITCharacter;
  * - 놓치면 마지막 위치 주변을 수색한 뒤 순찰로 복귀
  * - 간식을 먹으면 혈당 스파이크 스턴 (스턴 뒤 일정 시간 간식 면역)
  * - 행동은 QUITBossAIController + 비헤이비어 트리(BT)가 담당. 서버에서만 생각하고 이동은 자동 복제
+ * - 액터 태그 "QuitBoss" 자동으로 붙음 (UI가 부장 찾을 때 사용)
  * - 담당: 종혁
  */
 UCLASS()
@@ -23,7 +24,7 @@ class QUIT_API AQUITBossCharacter : public ACharacter
 	GENERATED_BODY()
 
 public:
-	/** 생성자: AI 컨트롤러 지정, 회전 방식, 메시 위치, 기본 속도 설정 */
+	/** 생성자: AI 컨트롤러 지정, 회전 방식, 메시 위치, 기본 속도, 태그 설정 */
 	AQUITBossCharacter();
 
 	/** 네트워크로 복제할 변수 등록 (혈당 스턴 상태) */
@@ -52,6 +53,7 @@ public:
 	/**
 	 * 회사원 잡기 (서버)
 	 * - 잔소리 스턴을 걸고, 잡은 시간을 기록해서 한동안 다시 안 쫓음
+	 * - 잡힌 사람 사원증에 NagStunName 표시
 	 * @param Player  잡은 회사원
 	 */
 	void CatchPlayer(AQUITCharacter* Player);
@@ -107,6 +109,10 @@ private:
 	/** 잡힌 회사원 잔소리 스턴 시간(초) (기획서 3초) */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Boss")
 	float NagStunDuration = 3.f;
+
+	/** 잡힌 회사원 사원증에 보일 스턴 이름 (기본: 잔소리 스턴) */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Boss")
+	FText NagStunName;
 
 	/** 잡은 회사원을 다시 쫓기까지 기다리는 시간(초). 계속 스턴에 묶이는 것 방지 */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Boss")
