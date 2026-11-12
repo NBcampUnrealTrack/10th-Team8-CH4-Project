@@ -375,13 +375,13 @@ void AQUITCharacter::DoBodySlamHitCheck()
 		Victim->ApplyStun(BodySlamStunDuration);
 
 		// 사직서 떨어뜨리기는 GameMode(성은)가 처리
-		// if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
-		// {
-		// 	GameMode->report_player_skill_hit(
-		// 		Cast<APlayerController>(GetController()),        // 친 사람
-		// 		Cast<APlayerController>(Victim->GetController())  // 맞은 사람
-		// 	);
-		// }
+		if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
+		 {
+		GameMode->report_player_skill_hit(
+		 		Cast<APlayerController>(GetController()),        // 친 사람
+				Cast<APlayerController>(Victim->GetController())  // 맞은 사람
+		 	);
+		 }
 
 		OnBodySlamHit.Broadcast(this, Victim);
 	}
