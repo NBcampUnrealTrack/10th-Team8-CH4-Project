@@ -104,10 +104,8 @@ void AQTGameMode::RestartPlayer(AController* NewPlayer)
 /** 서버에서 Q키 신호를 받아 일반 아이템을 사용함 **/
 void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 {
-	
 	UE_LOG(LogTemp, Log, TEXT("!! GameMode -> Pressed Q"));
 
-	
 	if (!HasAuthority() || !IsValid(in_character))
 	{
 		return;
@@ -191,7 +189,6 @@ void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 	);
 }
 
-
 void AQTGameMode::on_letter_pick_requested(
 	AQUITCharacter* in_character,
 	AActor* in_letter_actor
@@ -245,7 +242,6 @@ void AQTGameMode::on_item_pick_requested(
 	{
 		return;
 	}
-
 
 	AItemPickup* item_pickup = Cast<AItemPickup>(in_item_actor);
 	APlayerController* player_controller =
@@ -579,6 +575,94 @@ void AQTGameMode::report_player_skill_hit(
 		TEXT("!! 박치기로 사직서 낙하. 피해자 PlayerId: %d / 상태: Dropped / 위치: %s"),
 		victim_player_state->GetPlayerId(),
 		*drop_location.ToCompactString());
+}
+
+/** 서버에서 출구 도착을 판정함. 성공하면 즉시 승자·패자를 확정하고 매치를 종료함 **/
+bool AQTGameMode::report_player_on_exit(APlayerController* in_player_controller)
+{
+	if (!HasAuthority() || !IsValid(in_player_controller))
+	{
+		return false;
+	}
+
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+	if (!IsValid(qt_game_state)
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::Playing
+		|| in_player_controller->GetWorld() != GetWorld()
+		|| !IsValid(in_player_controller->GetPawn()))
+	{
+		return false;
+	}
+
+	AQTPlayerState* player_state =
+		in_player_controller->GetPlayerState<AQTPlayerState>();
+
+	if (!IsValid(player_state)
+		|| !qt_game_state->PlayerArray.Contains(player_state)
+		|| qt_game_state->get_letter_state() != EQTLetterState::Held
+		|| qt_game_state->get_letter_holder() != player_state
+		|| player_state->get_anger_gauge() != 100)
+	{
+		return false;
+	}
+
+	/** 기존 순위 산정 방식을 이용해 참가자 결과를 만들고, 승자만 맨 앞으로 옮김 **/
+	FQTMatchResult result = build_time_up_result(qt_game_state);
+	const int32 winner_player_id = player_state->GetPlayerId();
+
+	int32 winner_index = INDEX_NONE;
+	for (int32 index = 0; index < result.rankings.Num(); ++index)
+	{
+		if (result.rankings[index].player_id == winner_player_id)
+		{
+			winner_index = index;
+			break;
+		}
+	}
+
+	if (winner_index == INDEX_NONE)
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("!! 출구 판정 실패: 승자의 결과를 생성하지 못했습니다. PlayerId: %d"),
+			winner_player_id);
+		return false;
+	}
+
+	FQTPlayerResult winner_result = result.rankings[winner_index];
+	result.rankings.RemoveAt(winner_index);
+	result.rankings.Insert(winner_result, 0);
+
+	result.end_reason = EQTMatchEndReason::Quit;
+	result.winner_player_id = winner_player_id;
+
+	for (int32 index = 0; index < result.rankings.Num(); ++index)
+	{
+		FQTPlayerResult& player_result = result.rankings[index];
+		player_result.rank = index + 1;
+		player_result.quit_success = (player_result.player_id == winner_player_id);
+	}
+
+	/** 종료 결과를 먼저 준비하고 상태를 Ended로 바꿔 종료 이벤트를 발생시킴 **/
+	GetWorldTimerManager().ClearTimer(match_timer_handle);
+	qt_game_state->auth_set_match_result(result);
+	qt_game_state->auth_set_match_phase(EQTMatchPhase::Ended);
+
+	UE_LOG(LogTemp, Log,
+		TEXT("!! 출구 퇴사 성공. 승자 PlayerId: %d / 게이지: %d / 나머지 패배"),
+		winner_player_id,
+		player_state->get_anger_gauge());
+
+	for (const FQTPlayerResult& player_result : result.rankings)
+	{
+		UE_LOG(LogTemp, Log,
+			TEXT("!! 최종 순위: %d등 / PlayerId: %d / 퇴사 성공: %s / 게이지: %d"),
+			player_result.rank,
+			player_result.player_id,
+			player_result.quit_success ? TEXT("O") : TEXT("X"),
+			player_result.anger_gauge);
+	}
+
+	return true;
 }
 
 bool AQTGameMode::add_anger_gauge(
