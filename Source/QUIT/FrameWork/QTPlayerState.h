@@ -76,6 +76,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Item")
 	bool has_mission_item(FName in_mission_id) const;
 
+	/** 서버 전용. 방금 사용한 일반 아이템을 칸에서 제거함 **/
+	bool auth_consume_general_item(UItemDefinition* in_expected_item);
+
+
 protected:
 	/** 서버·클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
 	UFUNCTION()
@@ -114,4 +118,5 @@ protected:
 
 	/** 재등장 대기 중 같은 칸의 G 처리를 막음. 서버에서만 사용함 **/
 	bool general_item_drop_pending = false;
+
 };
