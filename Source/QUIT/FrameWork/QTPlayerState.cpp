@@ -192,6 +192,25 @@ void AQTPlayerState::auth_complete_general_item_drop()
 	general_item_drop_pending = false;
 }
 
+bool AQTPlayerState::auth_consume_general_item(
+	UItemDefinition* in_expected_item
+)
+{
+	if (!HasAuthority()
+		|| general_item_drop_pending
+		|| !IsValid(in_expected_item)
+		|| general_item != in_expected_item)
+	{
+		return false;
+	}
+
+	general_item = nullptr;
+	general_item_pickup_class = nullptr;
+	general_item_spawn_transform = FTransform::Identity;
+	return true;
+}
+
+
 /** 서버 전용. 일반 아이템을 주운 액터의 클래스를 조회함 **/
 TSubclassOf<AItemPickup> AQTPlayerState::get_general_item_pickup_class() const
 {

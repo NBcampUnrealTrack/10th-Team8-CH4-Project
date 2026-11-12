@@ -32,6 +32,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "QT|Letter")
 	bool try_pick_letter(APlayerController* in_player_controller, AActor* in_letter_actor);
 
+	/** 서버 전용. 출구에 도착한 플레이어의 퇴사 성공을 판정하고 매치를 종료함 **/
+	UFUNCTION(BlueprintCallable, Category = "QT|Exit")
+	bool report_player_on_exit(APlayerController* in_player_controller);
+
 	/** 서버 전용. 박치기 적중 시 사직서 보유자의 낙하 여부를 판정함 **/
 	void report_player_skill_hit(
 		APlayerController* in_attacker_controller,
@@ -97,6 +101,10 @@ protected:
 	/** 서버에서 G키 신호를 받아 일반 아이템 재등장을 예약함 **/
 	UFUNCTION()
 	void on_drop_item_pressed(AQUITCharacter* in_character);
+
+	/** 서버에서 Q키 신호를 받아 일반 아이템 효과를 실행함 **/
+	UFUNCTION()
+	void on_use_item_pressed(AQUITCharacter* in_character);
 
 	/** 서버에서 기다린 뒤 일반 아이템을 원래 위치에 다시 생성함 **/
 	void finish_general_item_drop(TWeakObjectPtr<AQTPlayerState> in_player_state);
