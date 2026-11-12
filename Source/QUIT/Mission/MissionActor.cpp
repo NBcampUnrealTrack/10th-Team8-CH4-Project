@@ -10,6 +10,12 @@
 #include "Character/QUITCharacter.h"
 #include "DrawDebugHelpers.h"
 #include "EngineUtils.h"
+#include "Engine/DataTable.h"
+#include "GameFramework/PlayerController.h"
+#include "UI/QuitHUD.h"
+#include "UI/QuitHUDWidget.h"
+#include "UI/QuitInteractPromptWidget.h"
+#include "GameFramework/GameStateBase.h"
 
 
 
@@ -58,6 +64,18 @@ void AMissionActor::BeginPlay()
 		2.0f
 	);
 #endif
+
+
+	// 미션 범위 진입 및 이탈 이벤트 연결
+	interactionSphere->OnComponentBeginOverlap.AddDynamic(
+		this,
+		&AMissionActor::onInteractionBeginOverlap
+	);
+
+	interactionSphere->OnComponentEndOverlap.AddDynamic(
+		this,
+		&AMissionActor::onInteractionEndOverlap
+	);
 
 	//서버에서 미션 데이터 설정
 	if (!HasAuthority())
@@ -112,16 +130,6 @@ void AMissionActor::BeginPlay()
 	UE_LOG(LogTemp, Log, TEXT("미션 데이터 적용: %s | 보상: %d점"),
 		*missionName. ToString(),
 		rewardScore);
-	// 미션 범위 진입 및 이탈 이벤트 연결
-	interactionSphere->OnComponentBeginOverlap.AddDynamic(
-		this,
-		&AMissionActor::onInteractionBeginOverlap
-	);
-
-	interactionSphere->OnComponentEndOverlap.AddDynamic(
-		this,
-		&AMissionActor::onInteractionEndOverlap
-	);
 
 }
 
@@ -154,6 +162,21 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 
 	if (isMissionStarted == false && isOnCooldown == false)
 	{
+		if (missionType == EMissionType::Mash ||
+			missionType == EMissionType::Hold)
+		{
+			APlayerController* playerController =
+				playerState->GetPlayerController();
+
+			if (!IsValid(playerController))
+			{
+				return;
+			}
+
+			/** 진행도 표시 대상 플레이어 설정 */
+			SetOwner(playerController);
+		}
+
 		/** 미션 수행자 저장 */
 		currentMissionPlayer = playerState;
 
@@ -167,7 +190,9 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 
 		UE_LOG(LogTemp, Log, TEXT("미션 시작!"));
 
-		if (missionType == EMissionType::Press)//	Press 타입이면 바로 미션 완료
+		// Press와 Special은 조건 충족 시 즉시 완료
+		if (missionType == EMissionType::Press ||
+			missionType == EMissionType::Special)
 		{
 			completeMission();
 		}
@@ -180,6 +205,20 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 			}
 			else
 			{
+				// 클라이언트에서도 진행 시간을 계산할 수 있도록 서버 시작 시각 저장
+				const AGameStateBase* gameState = GetWorld()->GetGameState();
+
+				if (IsValid(gameState))
+				{
+					holdStartServerTime = gameState->GetServerWorldTimeSeconds();
+				}
+				else
+				{
+					UE_LOG(LogTemp, Warning, TEXT("Hold 시작 시각을 가져올 수 없습니다!"));
+					cancelMission(playerState);
+					return;
+				}
+
 				//지정된 시간이 지나 완료 함수 실행
 				GetWorldTimerManager().SetTimer(
 					holdTimerHandle,
@@ -195,6 +234,73 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 			}
 		}
 
+
+		else if (missionType == EMissionType::Messenger)
+		{
+			// 메신저 데이터테이블 확인
+			if (!IsValid(messengerDataTable))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("메신저 데이터테이블이 없습니다!"));
+				cancelMission(playerState);
+				return;
+			}
+
+			// 미션 수행자의 PlayerController 확인
+			APlayerController* playerController = playerState->GetPlayerController();
+
+			if (!IsValid(playerController))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("메신저 수행자의 PlayerController를 찾지 못했습니다!"));
+				cancelMission(playerState);
+				return;
+			}
+
+			// 현재 미션 ID로 메신저 데이터 조회
+			const FMessengerDataTable* messengerData =
+				messengerDataTable->FindRow<FMessengerDataTable>(
+					missionDataRow.RowName,
+					TEXT("MessengerMission")
+				);
+
+			// 대화 데이터 확인
+			if (!messengerData || messengerData->steps.IsEmpty())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("메신저 대화 데이터가 없습니다!"));
+				cancelMission(playerState);
+				return;
+			}
+
+			// 미션 수행자에게 클라이언트 RPC를 보내기 위한 소유자 설정
+			SetOwner(playerController);
+
+			messengerStepIndex = 0;
+
+			// 첫 번째 대화 데이터
+			const FMessengerStepData& firstStep = messengerData->steps[0];
+
+			// 답장 3개 준비
+			TArray<FText> replies = {
+				firstStep.reply0,
+				firstStep.reply1,
+				firstStep.reply2
+			};
+
+			UE_LOG(LogTemp, Log,
+				TEXT("메신저 데이터 확인! 상대: %s / 대화 단계: %d"),
+				*messengerData->partnerName.ToString(),
+				messengerData->steps.Num()
+			);
+
+			// 수행자 화면에 첫 대화 표시
+			clientOpenMessenger(
+				messengerData->partnerName,
+				firstStep.message,
+				replies,
+				messengerData->steps.Num(),
+				rewardScore
+			);
+		}
+
 		return;
 	}
 	else if(isMissionStarted == false && isOnCooldown == true)
@@ -208,6 +314,285 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 		return;
 	}
 }
+
+/** 미션 수행자 화면에 메신저 UI 표시 */
+void AMissionActor::clientOpenMessenger_Implementation(
+	const FText& partnerName,
+	const FText& message,
+	const TArray<FText>& replies,
+	int32 totalSteps,
+	int32 reward
+)
+{
+	// 이 RPC를 받은 클라이언트의 플레이어 컨트롤러
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	if (!IsValid(playerController))
+	{
+		return;
+	}
+
+	// 플레이어 HUD 가져오기
+	AQuitHUD* quitHUD = playerController->GetHUD<AQuitHUD>();
+
+	if (!IsValid(quitHUD))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("QuitHUD를 찾지 못했습니다!"));
+		return;
+	}
+
+	UQuitHUDWidget* hudWidget = quitHUD->GetHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("HUD 위젯을 찾지 못했습니다!"));
+		return;
+	}
+
+	// 답장 선택 이벤트 연결
+	hudWidget->OnMessengerReplySelected.AddUniqueDynamic(
+		this,
+		&AMissionActor::onMessengerReplySelected
+	);
+
+	// Esc 취소 이벤트 연결
+	hudWidget->OnMessengerCancelled.AddUniqueDynamic(
+		this,
+		&AMissionActor::onMessengerCancelled
+	);
+
+	// 메신저가 열리면 E키 상호작용 안내 숨기기
+	hudWidget->HideInteractPrompt();
+
+	// 메신저 창 열기
+	hudWidget->OpenMessenger(partnerName);
+
+	// 상대방 대사 표시
+	hudWidget->AddMessengerMessage(message, false);
+
+	// 답장 3개 표시
+	hudWidget->SetMessengerReplies(replies);
+
+	// 진행도 표시
+	hudWidget->SetMessengerProgress(0, totalSteps, reward);
+}
+
+
+/** 현재 컴퓨터의 HUD 위젯 가져오기 */
+UQuitHUDWidget* AMissionActor::getLocalHUDWidget() const
+{
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	if (!IsValid(playerController))
+	{
+		return nullptr;
+	}
+
+	AQuitHUD* quitHUD = playerController->GetHUD<AQuitHUD>();
+
+	return IsValid(quitHUD) ? quitHUD->GetHUDWidget() : nullptr;
+}
+
+/** 클라이언트에서 답장 버튼을 클릭했을 때 */
+void AMissionActor::onMessengerReplySelected(int32 replyIndex)
+{
+	if (missionType != EMissionType::Messenger)
+	{
+		return;
+	}
+
+	// 선택한 답장 번호를 서버로 전달
+	serverSelectMessengerReply(replyIndex);
+}
+
+/** 클라이언트에서 Esc를 눌렀을 때 */
+void AMissionActor::onMessengerCancelled()
+{
+	if (missionType != EMissionType::Messenger)
+	{
+		return;
+	}
+
+	// 서버에 미션 취소 요청
+	serverCancelMessenger();
+}
+
+/** 서버에서 답장 선택 처리 */
+void AMissionActor::serverSelectMessengerReply_Implementation(
+	int32 replyIndex)
+{
+	if (!HasAuthority() ||
+		missionType != EMissionType::Messenger ||
+		!isMissionStarted)
+	{
+		return;
+	}
+
+	// 미션 수행자 확인
+	APlayerController* playerController =
+		Cast<APlayerController>(GetOwner());
+
+	if (!IsValid(playerController) ||
+		currentMissionPlayer.Get() != playerController->PlayerState)
+	{
+		return;
+	}
+
+	// 답장 번호 유효성 확인 (0, 1, 2)
+	if (replyIndex < 0 || replyIndex > 2)
+	{
+		return;
+	}
+
+	// 메신저 데이터 확인
+	if (!IsValid(messengerDataTable))
+	{
+		cancelMission(playerController->PlayerState);
+		return;
+	}
+
+	const FMessengerDataTable* messengerData =
+		messengerDataTable->FindRow<FMessengerDataTable>(
+			missionDataRow.RowName,
+			TEXT("MessengerMission")
+		);
+
+	if (!messengerData ||
+		!messengerData->steps.IsValidIndex(messengerStepIndex))
+	{
+		cancelMission(playerController->PlayerState);
+		return;
+	}
+
+	// 실제 존재하는 답장인지 검증
+	const FMessengerStepData& currentStep =
+		messengerData->steps[messengerStepIndex];
+
+	const FText& selectedReply =
+		replyIndex == 0 ? currentStep.reply0 :
+		replyIndex == 1 ? currentStep.reply1 :
+		currentStep.reply2;
+
+	if (selectedReply.IsEmpty())
+	{
+		return;
+	}
+
+	// 답장 선택 완료: 다음 대화 단계로 이동
+	messengerStepIndex++;
+
+	UE_LOG(LogTemp, Log,
+		TEXT("메신저 진행: %d / %d"),
+		messengerStepIndex,
+		messengerData->steps.Num()
+	);
+
+	// 모든 단계 완료
+	if (messengerStepIndex >= messengerData->steps.Num())
+	{
+		completeMission();
+		return;
+	}
+
+	// 다음 대화 데이터
+	const FMessengerStepData& nextStep =
+		messengerData->steps[messengerStepIndex];
+
+	TArray<FText> replies = {
+		nextStep.reply0,
+		nextStep.reply1,
+		nextStep.reply2
+	};
+
+	// 수행자 화면에 다음 대화 전송
+	clientShowNextMessengerStep(
+		nextStep.message,
+		replies,
+		messengerStepIndex,
+		messengerData->steps.Num(),
+		rewardScore
+	);
+}
+
+/** 서버에서 Esc 취소 요청 처리 */
+void AMissionActor::serverCancelMessenger_Implementation()
+{
+	if (!HasAuthority() ||
+		missionType != EMissionType::Messenger ||
+		!isMissionStarted)
+	{
+		return;
+	}
+
+	APlayerController* playerController =
+		Cast<APlayerController>(GetOwner());
+
+	if (!IsValid(playerController) ||
+		currentMissionPlayer.Get() != playerController->PlayerState)
+	{
+		return;
+	}
+
+	cancelMission(playerController->PlayerState);
+}
+
+/** 클라이언트에 다음 대화 표시 */
+void AMissionActor::clientShowNextMessengerStep_Implementation(
+	const FText& message,
+	const TArray<FText>& replies,
+	int32 completedSteps,
+	int32 totalSteps,
+	int32 reward)
+{
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget) || !hudWidget->IsMessengerOpen())
+	{
+		return;
+	}
+
+	// 고른 답장은 기존 UI에서 자동으로 표시함
+	// 다음 상대방 대사만 추가
+	hudWidget->AddMessengerMessage(message, false);
+
+	// 다음 선택지 표시
+	hudWidget->SetMessengerReplies(replies);
+
+	// 진행도 갱신
+	hudWidget->SetMessengerProgress(
+		completedSteps,
+		totalSteps,
+		reward
+	);
+}
+
+/** 클라이언트에서 메신저 닫기 */
+void AMissionActor::clientCloseMessenger_Implementation()
+{
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		return;
+	}
+
+	// 이벤트 연결 해제
+	hudWidget->OnMessengerReplySelected.RemoveDynamic(
+		this,
+		&AMissionActor::onMessengerReplySelected
+	);
+
+	hudWidget->OnMessengerCancelled.RemoveDynamic(
+		this,
+		&AMissionActor::onMessengerCancelled
+	);
+
+	// 메신저 UI 종료
+	hudWidget->CloseMessenger();
+}
+
 
 void AMissionActor::completeMission()//	미션 완료 함수
 {
@@ -248,6 +633,12 @@ void AMissionActor::completeMission()//	미션 완료 함수
 	//	미션 완료 처리
 		isMissionStarted = false;
 
+		// 서버 로컬 화면에서도 Mash 종료 상태 반영
+		if (missionType == EMissionType::Mash)
+		{
+			onRepMissionStarted();
+		}
+
 		UE_LOG(LogTemp, Log, TEXT("미션 완료!"));
 
 		/**미션 보상 받기 전 분노 게이지*/
@@ -266,6 +657,20 @@ void AMissionActor::completeMission()//	미션 완료 함수
 			afterGauge,
 			rewardScore);
 
+		// 메신저 미션 완료 시 UI 종료
+		if (missionType == EMissionType::Messenger)
+		{
+			clientCloseMessenger();
+			messengerStepIndex = 0;
+			SetOwner(nullptr);
+		}
+
+		if (missionType == EMissionType::Hold ||
+			missionType == EMissionType::Mash)
+		{
+			SetOwner(nullptr);
+		}
+
 		// 미션 수행자 정보 초기화 시킴
 		currentMissionPlayer.Reset();
 		
@@ -278,6 +683,7 @@ void AMissionActor::completeMission()//	미션 완료 함수
 
 		//쿨타임 시작
 		isOnCooldown = true;
+		onRepCooldown();
 
 		GetWorldTimerManager().SetTimer(
 			cooldownTimerHandle, 
@@ -316,6 +722,7 @@ void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(AMissionActor, rewardScore);
 	DOREPLIFETIME(AMissionActor, cooldownTime);
 	DOREPLIFETIME(AMissionActor, holdDuration);
+	DOREPLIFETIME(AMissionActor, holdStartServerTime);
 	DOREPLIFETIME(AMissionActor, mashRequiredCount);
 	DOREPLIFETIME(AMissionActor, mashDecayDelay);
 	DOREPLIFETIME(AMissionActor, mashDecayInterval);
@@ -331,7 +738,8 @@ void AMissionActor::cancelMission(APlayerState* playerState)
 	}
 	/**hold 인지 mash 인지 확인*/
 	if (missionType != EMissionType::Hold &&
-		missionType != EMissionType::Mash)
+		missionType != EMissionType::Mash&&
+		missionType != EMissionType::Messenger)
 	{
 		return;
 	}
@@ -360,6 +768,36 @@ void AMissionActor::cancelMission(APlayerState* playerState)
 
 	/** 미션 상태 초기화 */
 	isMissionStarted = false;
+
+	// 서버 로컬 화면에서도 Mash 취소 상태 반영
+	if (missionType == EMissionType::Mash)
+	{
+		onRepMissionStarted();
+	}
+
+	// 메신저 취소 시 수행자 화면 정리
+	if (missionType == EMissionType::Messenger)
+	{
+		APlayerController* playerController =
+			Cast<APlayerController>(GetOwner());
+
+		if (IsValid(playerController) &&
+			playerController->PlayerState == playerState)
+		{
+			clientCloseMessenger();
+			SetOwner(nullptr);
+		}
+
+		messengerStepIndex = 0;
+	}
+
+	/** Hold/Mash 미션 취소 시 소유권 해제 */
+	if (missionType == EMissionType::Hold ||
+		missionType == EMissionType::Mash)
+	{
+		SetOwner(nullptr);
+	}
+
 	currentMissionPlayer.Reset();
 
 	UE_LOG(LogTemp, Log, TEXT("미션 취소!"));
@@ -389,6 +827,14 @@ void AMissionActor::addMashPress(APlayerState* playerState)
 
 	/** 입력 횟수 증가 */
 	mashPressCount++;
+
+	// 리슨 서버의 로컬 화면에도 진행도를 갱신
+	// 클라이언트는 RepNotify로 자동 갱신됨
+	if (GetNetMode() == NM_ListenServer ||
+		GetNetMode() == NM_Standalone)
+	{
+		onRepMashPressCount();
+	}
 
 	UE_LOG(LogTemp, Log,
 		TEXT("Mash 진행: %d / %d"),
@@ -435,34 +881,43 @@ void AMissionActor::decreaseMashProgress()
 	/** 진행도 1 감소, 최소 0 유지 */
 	mashPressCount = FMath::Max(0, mashPressCount - 1);
 
+	// 리슨 서버의 로컬 화면에도 감소한 진행도를 반영
+	if (GetNetMode() == NM_ListenServer ||
+		GetNetMode() == NM_Standalone)
+	{
+		onRepMashPressCount();
+	}
+
 	UE_LOG(LogTemp, Log,
 		TEXT("Mash 진행 감소: %d / %d"),
 		mashPressCount,
 		mashRequiredCount);
 
-	/** 진행도가 0이면 감소 중지*/
+	/** 연타 횟수가 0이 되면 미션 취소 */
 	if (mashPressCount <= 0)
 	{
 		GetWorldTimerManager().ClearTimer(mashDecayTimerHandle);
-	}
 
+		APlayerState* playerState = currentMissionPlayer.Get();
+
+		if (IsValid(playerState))
+		{
+			cancelMission(playerState);
+		}
+	}
 }
-//미션 범위에 플레이어가 들어왔을때
+
+
+/** 플레이어가 미션 상호작용 범위에 들어왔을 때 */
 void AMissionActor::onInteractionBeginOverlap(
 	UPrimitiveComponent* overlappedComponent,
-	AActor* otherActor, 
+	AActor* otherActor,
 	UPrimitiveComponent* otherComp,
 	int32 otherBodyIndex,
 	bool bFromSweep,
-	const FHitResult& sweepResult
-) 
+	const FHitResult& sweepResult)
 {
-	if (!HasAuthority())
-	{
-		return;
-	}
-
-	//플레이어 캐릭터인지 확인
+	// 플레이어 캐릭터 확인
 	AQUITCharacter* character = Cast<AQUITCharacter>(otherActor);
 
 	if (!IsValid(character))
@@ -470,69 +925,200 @@ void AMissionActor::onInteractionBeginOverlap(
 		return;
 	}
 
-	// 해당 캐릭터의 E키 입력 신호 연결
+	// 이 컴퓨터에서 조작하는 캐릭터인지 확인
+	if (character->IsLocallyControlled())
+	{
+		APlayerController* playerController =
+			Cast<APlayerController>(character->GetController());
+
+		if (IsValid(playerController))
+		{
+			AQuitHUD* quitHUD = playerController->GetHUD<AQuitHUD>();
+
+			if (IsValid(quitHUD))
+			{
+				UQuitHUDWidget* hudWidget = quitHUD->GetHUDWidget();
+
+				if (IsValid(hudWidget))
+				{
+					// 미션 종류에 맞는 안내 선택
+					EQuitPromptKind promptKind = EQuitPromptKind::Press;
+
+					if (missionType == EMissionType::Hold)
+					{
+						promptKind = EQuitPromptKind::Hold;
+					}
+					else if (missionType == EMissionType::Mash)
+					{
+						promptKind = EQuitPromptKind::Mash;
+					}
+
+					// E키 상호작용 안내 표시
+					hudWidget->ShowInteractPrompt(
+						promptKind,
+						missionName,
+						FText::GetEmpty()
+					);
+
+					// Mash 미션은 실제 수행자에게만 진행 횟수 표시
+					if (missionType == EMissionType::Mash)
+					{
+						const bool bIsMyMission =
+							isMissionStarted &&
+							GetOwner() == playerController;
+
+						hudWidget->SetInteractMashProgress(
+							bIsMyMission ? mashPressCount : 0,
+							mashRequiredCount
+						);
+					}
+
+					// Hold 미션은 초기 진행도 0으로 표시하고 갱신 시작
+					if (missionType == EMissionType::Hold)
+					{
+						hudWidget->SetInteractHoldProgress(0.0f);
+
+						// 0.05초마다 진행률 갱신
+						GetWorldTimerManager().SetTimer(
+							holdUIUpdateTimerHandle,
+							this,
+							&AMissionActor::updateHoldProgressUI,
+							0.05f,
+							true
+						);
+					}
+				}
+			}
+		}
+	}
+
+	// 아래 상호작용 이벤트 연결은 서버에서만 수행
+	if (!HasAuthority())
+	{
+		return;
+	}
+	// 아이템 필요 미션인지 확인
+	if (bRequiresItem && !isOnCooldown)
+	{
+		// 범위에 들어온 플레이어의 PlayerState
+		const AQTPlayerState* qtPlayerState =
+			Cast<AQTPlayerState>(character->GetPlayerState());
+
+		if (IsValid(qtPlayerState) &&
+			!qtPlayerState->has_mission_item(requiredItemId))
+		{
+			// 필요한 아이템 안내 문구
+			const FText lockedHint = requiredItemId.IsNone()
+				? FText::FromString(TEXT("미션용 아이템 필요"))
+				: FText::FromString(
+					FString::Printf(
+						TEXT("%s 필요"),
+						*requiredItemId.ToString()
+					)
+				);
+
+			// 아이템이 없는 해당 플레이어에게만 안내
+			multicastShowLockedMissionPrompt(
+				character->GetPlayerState(),
+				missionName,
+				lockedHint
+			);
+		}
+	}
+
 	character->OnInteractPressed.AddUniqueDynamic(
-		this, &AMissionActor::onInteractPressed
+		this,
+		&AMissionActor::onInteractPressed
 	);
 
-	// 해당 캐릭터가 스턴에 걸리면 알림받기
 	character->OnStunned.AddUniqueDynamic(
-		this, &AMissionActor::onMissionPlayerStunned
+		this,
+		&AMissionActor::onMissionPlayerStunned
 	);
 
 	character->OnInteractReleased.AddUniqueDynamic(
-		this, &AMissionActor::onInteractReleased
+		this,
+		&AMissionActor::onInteractReleased
 	);
 
-	//매션 범위에 들어온 플레이어 로그 확인
 	UE_LOG(LogTemp, Log,
 		TEXT("미션 상호작용 범위 진입!: %s"),
 		*character->GetName());
-	}
+}
 
-	// 미션 범위에서 플레이어가 나갔을 때
-	void AMissionActor::onInteractionEndOverlap(
-		UPrimitiveComponent * overlappedComponent,
-		AActor * otherActor,
-		UPrimitiveComponent * otherComp,
-		int32 otherBodyIndex
-	)
+
+
+/** 플레이어가 미션 범위에서 나갔을 때 */
+void AMissionActor::onInteractionEndOverlap(
+	UPrimitiveComponent* overlappedComponent,
+	AActor* otherActor,
+	UPrimitiveComponent* otherComp,
+	int32 otherBodyIndex)
+{
+	AQUITCharacter* character = Cast<AQUITCharacter>(otherActor);
+
+	if (!IsValid(character))
 	{
-		if (!HasAuthority())
-		{
-			return;
-		}
-
-		AQUITCharacter* character = Cast<AQUITCharacter>(otherActor);
-
-		if (!IsValid(character))
-		{
-			return;
-		}
-
-		// 다른 컴포넌트가 아직 범위 안에 있다면 유지
-		if (interactionSphere->IsOverlappingActor(character))
-		{
-			return;
-		}
-
-		// 범위를 벗어난 플레이어의 진행 중 미션 취소
-		cancelMission(character->GetPlayerState());
-
-		// 해당 캐릭터의 E키 입력 신호 연결 해제
-		character->OnInteractPressed.RemoveDynamic(
-			this, &AMissionActor::onInteractPressed
-		);
-
-		character->OnInteractReleased.RemoveDynamic(
-			this, &AMissionActor::onInteractReleased
-		);
-
-		// 범위에서 나갔으므로 스턴 신호 연결 해제
-		character->OnStunned.RemoveDynamic(
-			this, &AMissionActor::onMissionPlayerStunned
-		);
+		return;
 	}
+
+	// 다른 컴포넌트가 아직 범위 안에 있다면 유지
+	if (interactionSphere->IsOverlappingActor(character))
+	{
+		return;
+	}
+
+	// 내 캐릭터가 범위를 벗어났다면 UI 숨기기
+	if (character->IsLocallyControlled())
+	{
+		GetWorldTimerManager().ClearTimer(holdUIUpdateTimerHandle);
+
+		APlayerController* playerController =
+			Cast<APlayerController>(character->GetController());
+
+		if (IsValid(playerController))
+		{
+			AQuitHUD* quitHUD = playerController->GetHUD<AQuitHUD>();
+
+			if (IsValid(quitHUD))
+			{
+				UQuitHUDWidget* hudWidget = quitHUD->GetHUDWidget();
+
+				if (IsValid(hudWidget))
+				{
+					hudWidget->HideInteractPrompt();
+				}
+			}
+		}
+	}
+
+	// 미션 취소 및 이벤트 해제는 서버에서만 수행
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// 기존 미션 취소
+	cancelMission(character->GetPlayerState());
+
+	// E키 입력 이벤트 해제
+	character->OnInteractPressed.RemoveDynamic(
+		this,
+		&AMissionActor::onInteractPressed
+	);
+
+	character->OnInteractReleased.RemoveDynamic(
+		this,
+		&AMissionActor::onInteractReleased
+	);
+
+	// 스턴 이벤트 해제
+	character->OnStunned.RemoveDynamic(
+		this,
+		&AMissionActor::onMissionPlayerStunned
+	);
+}
+
 
 	// E키를 눌렀을 때 바라보는 미션 하나만 실행
 	void AMissionActor::onInteractPressed(AQUITCharacter * character)
@@ -683,7 +1269,9 @@ void AMissionActor::onInteractionBeginOverlap(
 		}
 
 		// Hold 미션이 진행 중일 때만 처리
-		if (missionType != EMissionType::Hold || !isMissionStarted)
+		if ((missionType != EMissionType::Hold &&
+			missionType != EMissionType::Messenger) ||
+			!isMissionStarted)
 		{
 			return;
 		}
@@ -709,16 +1297,72 @@ void AMissionActor::onInteractionBeginOverlap(
 		cancelMission(playerState);
 	}
 
+void AMissionActor::onRepCooldown()
+{
+	UE_LOG(LogTemp, Warning,
+		TEXT("쿨타임 상태: %s"),
+		isOnCooldown ? TEXT("true") : TEXT("false"));
+
+	// 쿨타임에 들어간 미션은 상호작용 안내 숨기기
+	if (isOnCooldown)
+	{
+		APlayerController* playerController =
+			GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+		AQUITCharacter* character = IsValid(playerController)
+			? Cast<AQUITCharacter>(playerController->GetPawn())
+			: nullptr;
+
+		// 내 캐릭터가 이 미션 범위 안에 있을 때만 숨기기
+		if (IsValid(character) &&
+			interactionSphere->IsOverlappingActor(character))
+		{
+			if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
+			{
+				hudWidget->HideInteractPrompt();
+			}
+		}
+	}
+}
 
 
-
-
-
-void AMissionActor::onRepMissionStarted()//로그
+/** 미션 시작 상태가 변경됐을 때 UI 갱신 */
+void AMissionActor::onRepMissionStarted()
 {
 	UE_LOG(LogTemp, Warning,
 		TEXT("미션 시작 상태: %s"),
 		isMissionStarted ? TEXT("true") : TEXT("false"));
+
+	// Mash 미션이 종료됐을 때만 초기화
+	if (missionType != EMissionType::Mash ||
+		isMissionStarted)
+	{
+		return;
+	}
+
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	AQUITCharacter* character = IsValid(playerController)
+		? Cast<AQUITCharacter>(playerController->GetPawn())
+		: nullptr;
+
+	// 내 캐릭터가 이 미션 범위에 있는지 확인
+	if (!IsValid(character) ||
+		!IsValid(interactionSphere) ||
+		!interactionSphere->IsOverlappingActor(character))
+	{
+		return;
+	}
+
+	// 연타 진행도 초기화
+	if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
+	{
+		hudWidget->SetInteractMashProgress(
+			0,
+			mashRequiredCount
+		);
+	}
 }
 
 void AMissionActor::onRepMashPressCount()
@@ -727,11 +1371,166 @@ void AMissionActor::onRepMashPressCount()
 		TEXT("Mash 진행도: %d / %d"),
 		mashPressCount,
 		mashRequiredCount);
+
+	// Mash 미션에서만 UI 갱신
+	if (missionType != EMissionType::Mash)
+	{
+		return;
+	}
+
+	// 로컬 플레이어 확인
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	// 실제 Mash 수행자만 진행도를 표시
+	if (!IsValid(playerController) || GetOwner() != playerController)
+	{
+		return;
+	}
+
+	// 로컬 캐릭터 확인
+	AQUITCharacter* character =
+		Cast<AQUITCharacter>(playerController->GetPawn());
+
+	if (!IsValid(character) ||
+		!IsValid(interactionSphere) ||
+		!interactionSphere->IsOverlappingActor(character))
+	{
+		return;
+	}
+
+	// 기존 HUD의 Mash 진행도 표시
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (IsValid(hudWidget))
+	{
+		hudWidget->SetInteractMashProgress(
+			mashPressCount,
+			mashRequiredCount
+		);
+	}
 }
 
-void AMissionActor::onRepCooldown()//로그
+
+/** Hold 미션의 경과 시간을 계산하여 UI 진행도 갱신 */
+void AMissionActor::updateHoldProgressUI()
 {
-	UE_LOG(LogTemp, Warning,
-		TEXT("쿨타임 상태: %s"),
-		isOnCooldown ? TEXT("true") : TEXT("false"));
+	if (missionType != EMissionType::Hold)
+	{
+		return;
+	}
+
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	// 로컬 플레이어가 없으면 종료
+	if (!IsValid(playerController))
+	{
+		return;
+	}
+
+	// 현재 Hold 미션 수행자가 아니라면 진행률을 표시하지 않음
+	if (GetOwner() != playerController)
+	{
+		if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
+		{
+			hudWidget->SetInteractHoldProgress(0.0f);
+		}
+
+		return;
+	}
+
+	// 실제 미션 수행자 캐릭터 가져오기
+	AQUITCharacter* character =
+		Cast<AQUITCharacter>(playerController->GetPawn());
+
+	// 미션 범위를 벗어났으면 타이머 종료
+	if (!IsValid(character) ||
+		!IsValid(interactionSphere) ||
+		!interactionSphere->IsOverlappingActor(character))
+	{
+		GetWorldTimerManager().ClearTimer(holdUIUpdateTimerHandle);
+		return;
+	}
+
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		return;
+	}
+
+	float progress = 0.0f;
+
+	// Hold 미션 수행 중일 때만 진행률 계산
+	if (isMissionStarted &&
+		holdDuration > 0.0f &&
+		holdStartServerTime > 0.0f)
+	{
+		const AGameStateBase* gameState =
+			GetWorld()->GetGameState();
+
+		if (IsValid(gameState))
+		{
+			// 서버 기준 경과 시간
+			const float elapsedTime =
+				gameState->GetServerWorldTimeSeconds()
+				- holdStartServerTime;
+
+			// 진행률을 0~1 범위로 제한
+			progress = FMath::Clamp(
+				elapsedTime / holdDuration,
+				0.0f,
+				1.0f
+			);
+		}
+	}
+
+	// 링 진행도 갱신
+	hudWidget->SetInteractHoldProgress(progress);
+}
+
+
+/** 실제 아이템 미보유 플레이어에게만 Locked UI 표시 */
+void AMissionActor::multicastShowLockedMissionPrompt_Implementation(
+	APlayerState* targetPlayerState,
+	const FText& displayMissionName,
+	const FText& lockedHint)
+{
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	// 해당 컴퓨터의 로컬 플레이어만 처리
+	if (!IsValid(playerController) ||
+		!playerController->IsLocalController() ||
+		!IsValid(targetPlayerState) ||
+		playerController->PlayerState != targetPlayerState)
+	{
+		return;
+	}
+
+	AQUITCharacter* character =
+		Cast<AQUITCharacter>(playerController->GetPawn());
+
+	// 현재 미션 범위에 있는지 확인
+	if (!IsValid(character) ||
+		!IsValid(interactionSphere) ||
+		!interactionSphere->IsOverlappingActor(character))
+	{
+		return;
+	}
+
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		return;
+	}
+
+	// 해당 플레이어에게만 아이템 필요 안내 표시
+	hudWidget->ShowInteractPrompt(
+		EQuitPromptKind::Locked,
+		displayMissionName,
+		lockedHint
+	);
 }
