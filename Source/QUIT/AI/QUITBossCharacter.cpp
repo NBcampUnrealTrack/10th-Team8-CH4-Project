@@ -11,7 +11,7 @@
 #include "TimerManager.h"
 #include "Net/UnrealNetwork.h"
 
-/** 생성자: AI 컨트롤러 · 회전 · 메시 · 속도 */
+/** 생성자: AI 컨트롤러 · 회전 · 메시 · 속도 · 태그 */
 AQUITBossCharacter::AQUITBossCharacter()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -27,6 +27,12 @@ AQUITBossCharacter::AQUITBossCharacter()
 	GetCharacterMovement()->bOrientRotationToMovement = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 540.f, 0.f);
 	GetCharacterMovement()->MaxWalkSpeed = PatrolSpeed;
+
+	// 잔소리 스턴 이름 기본값 (BP에서 바꿀 수 있음)
+	NagStunName = NSLOCTEXT("QUIT", "NagStun", "잔소리 스턴");
+
+	// UI(승현)가 부장을 찾을 때 쓰는 태그. BP에 따로 안 달아도 자동으로 붙음
+	Tags.Add(TEXT("QuitBoss"));
 
 	// 발이 캡슐 바닥, 앞(X축)을 보도록 (캐릭터 에셋에 따라 BP에서 조절)
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -96.f), FRotator(0.f, -90.f, 0.f));
@@ -55,12 +61,12 @@ bool AQUITBossCharacter::CanTarget(AQUITCharacter* Player) const
 	return true;
 }
 
-/** 잡기: 잔소리 스턴 + 잡은 시각 기록 */
+/** 잡기: 잔소리 스턴(사원증에 이름 표시) + 잡은 시각 기록 */
 void AQUITBossCharacter::CatchPlayer(AQUITCharacter* Player)
 {
 	if (!HasAuthority() || !IsValid(Player)) return;
 
-	Player->ApplyStun(NagStunDuration);
+	Player->ApplyStun(NagStunDuration, NagStunName);
 	LastCatchTimes.Add(Player, GetWorld()->GetTimeSeconds());
 
 	PrintBossDebug(FString::Printf(TEXT("부장: %s 잡음! 잔소리 %.0f초"), *Player->GetName(), NagStunDuration));
