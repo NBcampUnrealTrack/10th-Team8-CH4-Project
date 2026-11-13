@@ -19,21 +19,27 @@ public:
 		TArray<FLifetimeProperty>& OutLifetimeProps
 	) const override;
 
+	/** 클라. 자기 PlayerState가 준비되면 로컬 닉네임을 서버에 전달함 **/
+	virtual void ClientInitialize(AController* in_controller) override;
+
+	/** 클라. 대기실에서 선택한 닉네임을 서버에 제출함 **/
+	void submit_local_nickname(const FString& in_nickname);
+
 	/** 서버 전용. 양수의 분노 게이지. MAX = 100 **/
 	void auth_add_anger_gauge(int32 in_amount);
 
 	/** 서버 전용. 처음 퇴사 가능 상태가 될 때의 서버 시각을 저장 **/
 	void auth_set_quit_ready(double in_ready_server_time);
 
-	/** 서버·클라: 조회하는 현재 게이지. 누적 점수. **/
+	/** 서버,클라: 조회하는 현재 게이지. 누적 점수. **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	int32 get_anger_gauge() const;
 
-	/** 서버·클라: 조회하는 퇴사 가능 여부. 도달시 true **/
+	/** 서버,클라: 조회하는 퇴사 가능 여부. 도달시 true **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	bool is_quit_ready() const;
 
-	/** 서버·클라: 최초 기준치 도달 서버 시각. 미도달이면 -1이다 **/
+	/** 서버,클라: 최초 기준치 도달 서버 시각. 미도달이면 -1이다 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	double get_quit_ready_time() const;
 
@@ -61,14 +67,14 @@ public:
 	/** 서버 전용. 일반 아이템을 주운 액터의 원래 위치를 조회함 **/
 	FTransform get_general_item_spawn_transform() const;
 
-	/** 서버·클라: 일반 아이템 재등장 대기 여부. 실제 값은 서버에서만 사용함 **/
+	/** 서버,클라: 일반 아이템 재등장 대기 여부. 실제 값은 서버에서만 사용함 **/
 	bool is_general_item_drop_pending() const;
 
-	/** 서버·클라: 현재 일반 아이템 칸을 조회함 **/
+	/** 서버,클라: 현재 일반 아이템 칸을 조회함 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Item")
 	UItemDefinition* get_general_item() const;
 
-	/** 서버·클라: 현재 미션 아이템 칸을 조회함 **/
+	/** 서버,클라: 현재 미션 아이템 칸을 조회함 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Item")
 	UItemDefinition* get_mission_item() const;
 
@@ -91,11 +97,15 @@ public:
 	);
 
 protected:
-	/** 서버·클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
+	/** 서버 전용 RPC. 소유 클라이언트가 고른 닉네임을 서버에 전달함 **/
+	UFUNCTION(Server, Reliable)
+	void server_set_nickname(const FString& in_nickname);
+
+	/** 서버,클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
 	UFUNCTION()
 	void on_rep_anger_gauge();
 
-	/** 서버·클라: 최초 퇴사 가능 상태를 GameState로. 서버는 변경 직후 직접 호출 **/
+	/** 서버,클라: 최초 퇴사 가능 상태를 GameState로. 서버는 변경 직후 직접 호출 **/
 	UFUNCTION()
 	void on_rep_quit_ready();
 
@@ -135,4 +145,7 @@ protected:
 
 	/** 미션 아이템을 주운 맵 액터의 원래 위치. 서버에서만 사용함 **/
 	FTransform mission_item_spawn_transform;
+
+	/** 클라 로컬. 초기화가 여러 번 호출되어도 닉네임 요청은 한 번만 보냄 **/
+	bool nickname_submission_sent = false;
 };

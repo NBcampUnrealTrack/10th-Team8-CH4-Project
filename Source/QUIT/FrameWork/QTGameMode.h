@@ -73,6 +73,7 @@ public:
 	 * 요구 ID의 미션 아이템을 소모하고 0.1초 뒤 원래 위치 재스폰을 예약함.
 	 * 현재 MissionActor에서는 아직 호출하지 않음.
 	 */
+	 /** 현재 연결에서는 MissionActor의 성공 확정 지점에서 호출함 **/
 	bool report_mission_item_completed(
 		AQTPlayerState* in_player,
 		FName in_required_item_id
@@ -139,6 +140,9 @@ protected:
 
 	/** 서버에서 예약한 미션 아이템을 원래 위치에 다시 생성함 **/
 	void finish_mission_item_respawn(int32 in_job_id);
+
+	/** 서버 전용. 로컬 호스트의 닉네임을 PlayerState 이름에 반영함 **/
+	void apply_local_nickname(AController* in_controller);
 
 	/** 테스트용 일반 아이템 원위치 재등장 대기 시간 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))

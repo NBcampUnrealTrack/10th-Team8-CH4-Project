@@ -8,6 +8,7 @@
 #include "../Character/QUITCharacter.h"
 #include "QTGameState.h"
 #include "QTPlayerState.h"
+#include "QTGameInstance.h"
 #include "Item/ItemPickup.h"
 #include "Item/ItemDefinition.h"
 #include "Item/QTConsumableEffect.h"
@@ -23,6 +24,9 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
 	UE_LOG(LogTemp, Log, TEXT("!! 플레이어가 서버에 입장했습니다."));
+
+	/** 로컬 호스트의 닉네임을 서버 PlayerState에 반영함 **/
+	apply_local_nickname(NewPlayer);
 
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
@@ -58,6 +62,9 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 void AQTGameMode::RestartPlayer(AController* NewPlayer)
 {
 	Super::RestartPlayer(NewPlayer);
+
+	/** PostLogin 당시 PlayerState가 준비되지 않았을 경우에도 닉네임을 반영함 **/
+	apply_local_nickname(NewPlayer);
 
 	/** 폰 생성이 끝난 뒤 서버의 캐릭터 신호를 한 번만 연결함 **/
 	AQUITCharacter* qt_character = NewPlayer
@@ -99,6 +106,50 @@ void AQTGameMode::RestartPlayer(AController* NewPlayer)
 	);
 
 	UE_LOG(LogTemp, Log, TEXT("!! 사직서 줍기 신호 연결: %s"), *qt_character->GetName());
+}
+
+/** 서버 전용. 로컬 호스트의 GameInstance 닉네임만 PlayerState에 반영함 **/
+void AQTGameMode::apply_local_nickname(AController* in_controller)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	APlayerController* player_controller = Cast<APlayerController>(in_controller);
+
+	/** 원격 참가자의 로컬 GameInstance는 이 서버에서 읽을 수 없음 **/
+	if (!IsValid(player_controller) || !player_controller->IsLocalController())
+	{
+		return;
+	}
+
+	AQTPlayerState* player_state =
+		player_controller->GetPlayerState<AQTPlayerState>();
+	UQTGameInstance* qt_game_instance = GetWorld()
+		? GetWorld()->GetGameInstance<UQTGameInstance>()
+		: nullptr;
+
+	if (!IsValid(player_state) || !IsValid(qt_game_instance))
+	{
+		return;
+	}
+
+	const FString selected_nickname = qt_game_instance->get_nickname();
+
+	if (selected_nickname.IsEmpty()
+		|| player_state->GetPlayerName() == selected_nickname)
+	{
+		return;
+	}
+
+	player_state->SetPlayerName(selected_nickname);
+	player_state->ForceNetUpdate();
+
+	UE_LOG(LogTemp, Log,
+		TEXT("!! PlayerState 닉네임 반영. PlayerId: %d / 이름: %s"),
+		player_state->GetPlayerId(),
+		*selected_nickname);
 }
 
 /** 서버에서 Q키 신호를 받아 일반 아이템을 사용함 **/
