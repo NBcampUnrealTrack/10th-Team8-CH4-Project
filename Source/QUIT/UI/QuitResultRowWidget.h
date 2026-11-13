@@ -44,6 +44,11 @@ struct FQuitResultEntry
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quit|UI")
 	bool bQuit = false;
 
+	/** 결과가 나온 뒤 방을 나간 사람인지. true면 결과 칸에 "출장 중"을 띄우고 줄을 흐리게 한다.
+	 *  (퇴사에 성공한 사람은 나갔어도 "퇴사" 그대로. 이름은 서버가 결과에 적어 둔 이름을 쓴다) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quit|UI")
+	bool bLeft = false;
+
 	/** 최종 분노 게이지 (0 ~ 100) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quit|UI")
 	int32 Anger = 0;
@@ -199,6 +204,18 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FLinearColor StayTextColor = FLinearColor(FColor(62, 70, 82));
 
+	/** 출장 중(결과가 나온 뒤 나간 사람) 알약 바탕 #F2EFE9 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FLinearColor LeftPillColor = FLinearColor(FColor(242, 239, 233));
+
+	/** 출장 중 알약 글자 #8E877A */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FLinearColor LeftTextColor = FLinearColor(FColor(142, 135, 122));
+
+	/** 나간 사람 줄의 불투명도. 낮을수록 흐리다. */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0", ClampMax = "1"))
+	float LeftRowOpacity = 0.55f;
+
 	/** 퇴사한 사람 줄 바탕 #FFF8E4 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FLinearColor WinnerRowColor = FLinearColor(FColor(255, 248, 228));
@@ -214,6 +231,10 @@ protected:
 	/** 결과 글자: 퇴사 못 함 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText StayLabel = FText::FromString(TEXT("야근"));
+
+	/** 결과 글자: 결과가 나온 뒤 방을 나감 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText LeftLabel = FText::FromString(TEXT("출장 중"));
 
 	/** 횟수를 모를 때(-1) 쓰는 글자 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")

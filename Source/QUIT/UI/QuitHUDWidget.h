@@ -10,6 +10,7 @@
 #include "UI/QuitElevatorWidget.h"          // FOnQuitFloorSelected를 쓰려고
 #include "UI/QuitMessengerWidget.h"         // FOnQuitMessengerCancelled를 쓰려고
 #include "UI/QuitResultWidget.h"            // FQuitResultInfo · FOnQuitResultButtonClicked를 쓰려고
+#include "UI/QuitLobbyWidget.h"             // FQuitLobbyInfo · FOnQuitLobbyButtonClicked를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -49,6 +50,8 @@ class AQuitHUD;
  *   창이 열린 채로 스턴에 걸리면(ShowMyStun) 창이 닫히고, Esc로 닫았을 때처럼 OnMessengerCancelled로 알린다.
  * - 경기가 끝나면 결과 화면을 띄운다(ShowResult). 화면 전체를 덮고, 열려 있던 엘리베이터 · 메신저 창과 상호작용 안내는 닫는다.
  *   떠 있는 동안 키보드 · 마우스는 결과 화면만 받는다. 나가기 · 로비로 돌아가기 버튼은 OnResultLeaveClicked · OnResultLobbyClicked로 알린다.
+ * - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다(ShowLobby). 화면 전체를 덮고, 떠 있는 동안 키보드 · 마우스는 로비만 받는다.
+ *   준비 · 나가기 버튼은 OnLobbyReadyClicked · OnLobbyLeaveClicked로 알린다. 들어옴 · 나감 · 준비 소식은 AddLobbyNotice로 한 줄씩 붙인다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -283,6 +286,36 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	bool IsResultShown() const;
 
+	/** 로비에서 "준비" / "준비 취소"를 누르면 방송된다. 준비 상태를 서버에 알리는 건 받는 쪽(게임 쪽)이 한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitLobbyButtonClicked OnLobbyReadyClicked;
+
+	/** 로비에서 "나가기"를 누르면 방송된다. 방을 나가서 메인 메뉴로 가는 건 받는 쪽(게임 쪽)이 한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitLobbyButtonClicked OnLobbyLeaveClicked;
+
+	/** 로비 화면을 띄우거나, 이미 떠 있으면 내용만 바꾼다. (경기 시작 전 대기 시간)
+	 *  처음 띄울 때 화면 전체를 덮고, 커서가 보이고, 키보드 · 마우스는 로비만 받는다. → 캐릭터가 못 움직인다.
+	 *  테스트할 때는 Info 핀에 Make Preview Lobby(시안의 4명)를 연결하면 된다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowLobby(const FQuitLobbyInfo& Info);
+
+	/** 로비 화면을 닫고 게임 조작으로 돌아간다. (경기가 시작될 때 HUD 매니저가 부른다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideLobby();
+
+	/** 로비 화면이 떠 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsLobbyShown() const;
+
+	/** 로비 소식 한 줄을 붙인다. 예: "깃충돌러 님이 들어왔어요 · 2 / 4" (보통은 HUD 매니저가 저절로 부른다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void AddLobbyNotice(const FText& Message);
+
+	/** 로비 소식을 모두 지운다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ClearLobbyNotices();
+
 protected:
 	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택을 연결한다. */
 	virtual void NativeOnInitialized() override;
@@ -363,6 +396,11 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UQuitResultWidget> ResultWidget;
 
+	/** 로비 화면. 경기 시작 전에만 뜬다. 화면 전체를 덮고, 결과 화면 바로 아래(ZOrder 150)에 둔다. (WBP_HUD 안 이름: LobbyWidget)
+	 *  Optional: 아직 안 넣었어도 WBP_HUD가 컴파일된다. 없으면 ShowLobby가 아무것도 안 한다. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UQuitLobbyWidget> LobbyWidget;
+
 	/** 사직서 배너 제목 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText LetterBannerTitle = FText::FromString(TEXT("사직서 획득!"));
@@ -413,6 +451,14 @@ private:
 	/** 결과 화면에서 "로비로 돌아가기"를 눌렀을 때: 그대로 OnResultLobbyClicked로 알린다. */
 	UFUNCTION()
 	void HandleResultLobbyClicked();
+
+	/** 로비에서 "준비" / "준비 취소"를 눌렀을 때: 그대로 OnLobbyReadyClicked로 알린다. */
+	UFUNCTION()
+	void HandleLobbyReadyClicked();
+
+	/** 로비에서 "나가기"를 눌렀을 때: 그대로 OnLobbyLeaveClicked로 알린다. */
+	UFUNCTION()
+	void HandleLobbyLeaveClicked();
 
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);

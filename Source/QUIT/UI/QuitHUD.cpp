@@ -1,11 +1,21 @@
 #include "UI/QuitHUD.h"
 #include "UI/QuitHUDWidget.h"
+#include "UI/QuitResultWidget.h"          // 결과 화면에 넘길 FQuitResultInfo · FQuitResultEntry를 쓰려고
+#include "UI/QuitNicknameSubsystem.h"      // 메인 메뉴에서 정한 닉네임을 꺼내려고
+#include "Engine/GameInstance.h"
 #include "UI/QuitNameplateComponent.h"
 #include "UI/QuitNameplateWidget.h"
 #include "FrameWork/QTGameState.h"
 #include "FrameWork/QTPlayerState.h"
 #include "Character/QUITCharacter.h"          // 명찰 스턴 표시에 IsStunned를 쓰려고 (캐릭터 파트)
 #include "Item/ItemDefinition.h"              // 인벤토리 칸에 아이템 아이콘 · 이름을 넣으려고 (아이템 파트)
+#include "Item/ItemPickup.h"                  // 외곽선: 바닥의 아이템인지 알려고 (아이템 파트)
+#include "Mission/MissionActor.h"             // 외곽선: 미션 범위 · 쿨타임 · 진행 중인지 보려고 (미션 파트)
+#include "Engine/PostProcessVolume.h"         // 외곽선 효과를 넣을 Post Process Volume을 만들려고
+#include "Components/MeshComponent.h"
+#include "Components/SphereComponent.h"
+#include "EngineUtils.h"                      // TActorIterator (맵의 미션 액터를 다 돌려고)
+#include "Materials/MaterialInterface.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/Widget.h"
 #include "Engine/Texture2D.h"
@@ -44,6 +54,9 @@ AQuitHUD::AQuitHUD()
 		FLinearColor(FColor(154, 99, 240)),     // 3번 보라 #9A63F0
 		FLinearColor(FColor(31, 168, 152))      // 4번 청록 #1FA898
 	};
+
+	// 포스트잇에 안 넣는 미션: 엘리베이터(20 · 21), 여러 층에 있는 업무전화 · 선 끊기(22 · 23) → Tab 목록에서
+	TodoHiddenMissionNumbers = { 20, 21, 22, 23 };
 }
 
 void AQuitHUD::BeginPlay()
@@ -75,12 +88,74 @@ void AQuitHUD::BeginPlay()
 	}
 	HUDWidget->AddToViewport();
 
+	// 결과 화면의 "나가기"를 누르면 메인 메뉴로 돌아가게 연결한다.
+	HUDWidget->OnResultLeaveClicked.AddDynamic(this, &AQuitHUD::HandleResultLeaveClicked);
+
+	// 로비의 준비 · 나가기 버튼을 연결한다.
+	HUDWidget->OnLobbyReadyClicked.AddDynamic(this, &AQuitHUD::HandleLobbyReadyClicked);
+	HUDWidget->OnLobbyLeaveClicked.AddDynamic(this, &AQuitHUD::HandleLobbyLeaveClicked);
+
 	// 게임은 게임 조작 모드로 시작한다.
 	SetGameInputMode();
+
+	// 메인 메뉴에서 정한 닉네임으로 내 이름을 바꿔 달라고 서버에 요청한다. (사원증 · 순위 · 명찰 · 결과 화면에 쓰임)
+	// 접속 주소 뒤 ?Name=으로도 보내지만, 엔진이 온라인 서브시스템 이름("PC-…")으로 덮어써서 접속한 뒤에 한 번 더 바꾼다.
+	// SetName은 엔진 기본 기능(ServerChangeName)이라 서버의 게임 모드가 이름을 바꾸고, 모두에게 복제된다.
+	// 메뉴를 거치지 않고 맵을 바로 열면(PIE 테스트) 비어 있어서 그대로 둔다.
+	if (const UGameInstance* GameInstance = GetGameInstance())
+	{
+		if (const UQuitNicknameSubsystem* NicknameSubsystem = GameInstance->GetSubsystem<UQuitNicknameSubsystem>())
+		{
+			const FString Nickname = NicknameSubsystem->GetNickname();
+			if (!Nickname.IsEmpty())
+			{
+				PC->SetName(Nickname);
+			}
+		}
+	}
 
 	// 게임 값을 RefreshInterval마다 읽어서 HUD에 넣는다. 처음 한 번은 바로 읽는다.
 	GetWorldTimerManager().SetTimer(RefreshTimer, this, &AQuitHUD::RefreshFromGame, RefreshInterval, true);
 	RefreshFromGame();
+
+	// 상호작용 외곽선: 머티리얼을 넣었을 때만.
+	if (InteractOutlineMaterial)
+	{
+		// 외곽선 효과를 넣을 Post Process Volume을 이 컴퓨터에만 하나 만든다.
+		// 범위 무제한(Unbound)이라 어디에 있든 내 화면 전체에 적용된다. 다른 설정은 안 건드리고 외곽선 머티리얼만 넣어서, 맵의 원래 화면 설정과 섞이지 않는다.
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = this;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		SpawnParams.ObjectFlags |= RF_Transient;   // 에디터에서 맵을 저장해도 같이 저장되지 않게
+		OutlineVolume = GetWorld()->SpawnActor<APostProcessVolume>(APostProcessVolume::StaticClass(), FTransform::Identity, SpawnParams);
+		if (OutlineVolume)
+		{
+			OutlineVolume->SetReplicates(false);   // 내 화면 전용. 리슨 서버(방장)에서 만들어도 다른 사람에게 복제되지 않게
+			OutlineVolume->bUnbound = true;
+			OutlineVolume->BlendWeight = 1.f;
+			OutlineVolume->Settings.AddBlendable(InteractOutlineMaterial.Get(), 1.f);
+		}
+
+		// 에임을 따라가야 해서 게임 값 읽기보다 짧은 간격으로 대상을 다시 찾는다.
+		GetWorldTimerManager().SetTimer(OutlineTimer, this, &AQuitHUD::RefreshInteractOutline, OutlineRefreshInterval, true);
+	}
+}
+
+void AQuitHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// 외곽선을 켜 둔 채로 HUD만 없어지면 물건에 Custom Depth가 켜진 채로 남아서 끈다.
+	SetOutline(OutlinedMission.Get(), false);
+	SetOutline(OutlinedPickup.Get(), false);
+	OutlinedMission.Reset();
+	OutlinedPickup.Reset();
+
+	if (OutlineVolume)
+	{
+		OutlineVolume->Destroy();
+		OutlineVolume = nullptr;
+	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void AQuitHUD::SetGameInputMode()
@@ -171,6 +246,7 @@ void AQuitHUD::RefreshFromGame()
 	RefreshPlayers(GameState, MyPlayerState);
 	RefreshLetter(GameState, MyPlayerState);
 	RefreshInventory(MyPlayerState);
+	RefreshTodoList(MyPlayerState);
 
 	// 처음 한 번 다 읽은 뒤부터 로그를 남긴다.
 	bSnapshotReady = true;
@@ -184,10 +260,36 @@ void AQuitHUD::RefreshMatch(const AQTGameState* GameState)
 	const double RemainingSeconds = (Phase == EQTMatchPhase::WaitingToStart) ? WaitingTimeSeconds : GameState->get_remaining_time();
 	HUDWidget->SetRemainingTime(static_cast<float>(RemainingSeconds));
 
+	// 경기 중에는 결과 화면에 쓸 시간을 미리 잡아 둔다. (끝나면 남은 시간이 0으로 바뀌어서 그때는 못 구함)
+	if (Phase == EQTMatchPhase::Playing)
+	{
+		LastPlayingRemaining = RemainingSeconds;
+
+		// 전체 시간 = 남은 시간 / (1 - 지난 비율). GameState의 시작 · 종료 시각은 protected라서 공개된 두 값으로 계산한다.
+		// 비율이 0이나 1에 너무 가까우면 나눗셈 오차가 커서 그때는 건너뛴다. (경기 중 아무 때나 한 번만 구해지면 됨)
+		const double ElapsedRatio = GameState->get_elapsed_ratio();
+		if (ElapsedRatio > 0.01 && ElapsedRatio < 0.99)
+		{
+			MatchTotalSeconds = RemainingSeconds / (1.0 - ElapsedRatio);
+		}
+	}
+
 	// 매치가 막 시작됐으면
 	if (Phase == EQTMatchPhase::Playing && LastPhase == EQTMatchPhase::WaitingToStart)
 	{
 		AddGameLog(EQuitLogType::System, FText::GetEmpty(), FText::FromString(TEXT("근무 시작! 분노 게이지 100 + 사직서를 들고 정문으로")));
+	}
+
+	// 로비: 경기 시작 전(대기 시간)에는 로비 화면을 띄우고 내용을 바꾼다.
+	// 시작하면(또는 이미 끝났으면) 닫고 게임 조작으로 돌아간다. 결과 화면보다 먼저 처리해서, 결과 화면의 UI 조작 모드를 덮어쓰지 않게 한다.
+	if (Phase == EQTMatchPhase::WaitingToStart)
+	{
+		RefreshLobby(GameState);
+	}
+	else if (HUDWidget->IsLobbyShown())
+	{
+		HUDWidget->HideLobby();
+		ResetLobby();
 	}
 
 	// 끝났으면 한 번만. 결과는 상태보다 늦게 복제될 수 있어서, 끝난 이유가 올 때까지 기다린다.
@@ -202,18 +304,313 @@ void AQuitHUD::RefreshMatch(const AQTGameState* GameState)
 		else if (Result.end_reason == EQTMatchEndReason::Quit)
 		{
 			// 이긴 사람을 PlayerId로 찾는다.
-			for (APlayerState* PlayerState : GameState->PlayerArray)
+			if (const APlayerState* Winner = FindPlayerStateById(GameState, Result.winner_player_id))
 			{
-				if (PlayerState && PlayerState->GetPlayerId() == Result.winner_player_id)
-				{
-					AddGameLog(EQuitLogType::Letter, GetDisplayName(GameState, PlayerState), FText::FromString(TEXT("퇴사 성공!")));
-				}
+				AddGameLog(EQuitLogType::Letter, GetDisplayName(GameState, Winner), FText::FromString(TEXT("퇴사 성공!")));
 			}
 			bEndLogged = true;
+		}
+
+		// 끝난 이유가 왔으면 순위표도 같이 와 있다. (서버가 결과를 한 번에 넣어서 같이 복제됨) → 결과 화면을 띄운다.
+		// bEndLogged가 true가 되는 이번 한 번만 들어온다.
+		if (bEndLogged)
+		{
+			ShowMatchResult(GameState, Result);
 		}
 	}
 
 	LastPhase = Phase;
+}
+
+void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResult& Result)
+{
+	if (!HUDWidget || !GameState)
+	{
+		return;
+	}
+
+	const bool bSomeoneQuit = (Result.end_reason == EQTMatchEndReason::Quit);
+
+	// 전체 시간: 경기 중에 계산해 둔 값을 초 단위로 반올림한다. (119.98 → 120. 결과 화면은 초 아래를 버려서 "01:59"가 되지 않게)
+	// 못 구했으면(경기 중 값을 한 번도 못 읽음) 시작 전 시계 시간(12:00)
+	const double TotalSeconds = (MatchTotalSeconds > 0.0) ? FMath::RoundToDouble(MatchTotalSeconds) : static_cast<double>(WaitingTimeSeconds);
+
+	FQuitResultInfo Info;
+	Info.bSomeoneQuit = bSomeoneQuit;
+	Info.TotalSeconds = static_cast<float>(TotalSeconds);
+	// 끝난 시각: 시간이 다 돼서 끝났으면 전체 시간. 퇴사로 끝났으면 마지막으로 읽은 남은 시간으로 계산한다. (0.1초 안쪽 차이)
+	Info.MatchSeconds = static_cast<float>(bSomeoneQuit ? FMath::Clamp(TotalSeconds - LastPlayingRemaining, 0.0, TotalSeconds) : TotalSeconds);
+	Info.RoomName = MakeRoomName(GameState);
+	Info.ReturnSeconds = ResultReturnSeconds;
+
+	// "나"인지 알려고 내 PlayerState를 꺼낸다. (아직 안 왔으면 "나" 표시만 빠진다)
+	const APlayerController* PC = GetOwningPlayerController();
+	const APlayerState* MyPlayerState = PC ? PC->GetPlayerState<APlayerState>() : nullptr;
+
+	// 순위표: 서버가 정해 준 순서(1등부터) 그대로 넣는다. 퇴사로 끝났으면 퇴사한 사람이 맨 앞(1등)이다.
+	for (int32 Index = 0; Index < Result.rankings.Num(); ++Index)
+	{
+		const FQTPlayerResult& PlayerResult = Result.rankings[Index];
+		const APlayerState* PlayerState = FindPlayerStateById(GameState, PlayerResult.player_id);
+
+		FQuitResultEntry Entry;
+
+		// 결과가 나온 뒤 방을 나간 사람: PlayerState가 없다. → 결과 칸 "출장 중", 줄을 흐리게 (성은님 요청)
+		Entry.bLeft = (PlayerState == nullptr);
+
+		// 이름: 서버가 결과를 만들 때 적어 둔 이름(FQTPlayerResult::player_name)을 쓴다. (성은님 요청)
+		// 결과를 띄우는 순간 그 사람이 나가 있어도 이름이 남아 있다. 혹시 비어 있으면 아직 방에 있는 사람은 HUD와 같은 이름, 나간 사람은 "회사원"
+		Entry.PlayerName = FText::FromString(PlayerResult.player_name);
+		if (Entry.PlayerName.IsEmpty())
+		{
+			Entry.PlayerName = PlayerState ? GetDisplayName(GameState, PlayerState) : FText::FromString(TEXT("회사원"));
+		}
+		Entry.Rank = (PlayerResult.rank > 0) ? PlayerResult.rank : Index + 1;
+
+		// 자리 번호 · 색: 아직 방에 있으면 사원증 · 순위 칸 · 명찰과 같은 규칙.
+		// 나간 사람은 자리를 몰라서 0(사원증 카드에 "출장 중") + 회색 #B9B2A4
+		Entry.SeatNumber = PlayerState ? GetSeatNumber(GameState, PlayerState) : 0;
+		Entry.SeatColor = PlayerState ? GetSeatColor(Entry.SeatNumber) : FLinearColor(FColor(185, 178, 164));
+
+		Entry.bIsMe = (MyPlayerState && PlayerResult.player_id == MyPlayerState->GetPlayerId());
+
+		// 퇴사: 서버가 표시한 값. 혹시 비어 있어도 퇴사로 끝난 경기의 승자면 퇴사로 본다.
+		Entry.bQuit = PlayerResult.quit_success || (bSomeoneQuit && PlayerResult.player_id == Result.winner_player_id);
+		Entry.Anger = PlayerResult.anger_gauge;
+
+		// 미션 · 몸통 박치기 · 잔소리 횟수는 아직 세는 곳이 없어서 기본값 -1 그대로 둔다. → 결과 화면에 "-"로 보인다.
+		Info.Entries.Add(Entry);
+	}
+
+	// HUD 위젯이 열려 있던 창을 닫고 결과 화면을 띄운 뒤 커서를 보이게 한다. (WBP_HUD에 ResultWidget이 없으면 아무것도 안 함)
+	HUDWidget->ShowResult(Info);
+}
+
+void AQuitHUD::HandleResultLeaveClicked()
+{
+	// 경기가 진짜 끝났을 때만 메뉴로 간다. (테스트 맵에서 Enter로 띄운 미리보기 결과는 경기 중이라 아무것도 안 함)
+	const UWorld* World = GetWorld();
+	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Ended || MainMenuLevel.IsNull())
+	{
+		return;
+	}
+
+	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
+	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
+}
+
+FText AQuitHUD::MakeRoomName(const AQTGameState* GameState) const
+{
+	if (!GameState)
+	{
+		return FText::GetEmpty();
+	}
+
+	// 방장 = 맵을 연 사람. 맵을 열면서 제일 먼저 들어오니까 PlayerId가 제일 작다. (= 1번 자리)
+	// PlayerId는 서버가 정해서 복제하는 값이라, 방장이 누군지 따로 복제하지 않아도 모든 컴퓨터에서 같은 사람이 나온다.
+	const APlayerState* Host = nullptr;
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (!PlayerState || PlayerState->IsABot())
+		{
+			continue;
+		}
+		if (!Host || PlayerState->GetPlayerId() < Host->GetPlayerId())
+		{
+			Host = PlayerState;
+		}
+	}
+
+	// 방장을 못 찾으면 빈 글자. 결과 화면은 방 이름이 비어 있으면 WBP에 적어 둔 글자를 그대로 보여 준다.
+	if (!Host)
+	{
+		return FText::GetEmpty();
+	}
+	return FText::Format(RoomNameFormat, GetDisplayName(GameState, Host));
+}
+
+void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
+{
+	UWorld* World = GetWorld();
+	const APlayerController* PC = GetOwningPlayerController();
+	if (!World || !PC || !HUDWidget || !GameState)
+	{
+		return;
+	}
+	const APlayerState* MyPlayerState = PC->GetPlayerState<APlayerState>();
+
+	// 참가자: 이름 · 자리 번호 · 자리 색은 사원증 · 순위 · 명찰과 같은 규칙
+	FQuitLobbyInfo Info;
+	Info.RoomName = MakeRoomName(GameState);
+	Info.MaxPlayers = LobbyMaxPlayers;
+
+	TArray<int32> PlayerIds;   // Info.Players와 같은 순서. 로비 소식에서 사람을 구별하는 데 쓴다.
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (!PlayerState || PlayerState->IsABot())
+		{
+			continue;
+		}
+
+		FQuitLobbyPlayer Player;
+		Player.PlayerName = GetDisplayName(GameState, PlayerState);
+		Player.SeatNumber = GetSeatNumber(GameState, PlayerState);
+		Player.SeatColor = GetSeatColor(Player.SeatNumber);
+		Player.bIsMe = (PlayerState == MyPlayerState);
+		Player.bIsHost = (Player.SeatNumber == 1);   // 방장 = 맵을 연 사람 = PlayerId가 제일 작은 사람 = 1번 자리 (방 이름과 같은 규칙)
+		Player.bReady = IsPlayerReady(PlayerState);
+
+		Info.Players.Add(Player);
+		PlayerIds.Add(PlayerState->GetPlayerId());
+	}
+
+	// ↓ 로비 소식: 지난번에 본 사람들과 비교해서 들어옴 · 준비 · 나감을 한 줄씩 남긴다.
+	const int32 PlayerCount = Info.Players.Num();
+	const double Now = World->GetTimeSeconds();
+
+	// 처음 열 때: 환영 한 줄 (방장을 아직 못 찾았으면 "방에 들어왔어요")
+	if (!bLobbyOpened)
+	{
+		const FText RoomText = Info.RoomName.IsEmpty() ? FText::FromString(TEXT("방")) : Info.RoomName;
+		HUDWidget->AddLobbyNotice(FText::Format(LobbyWelcomeFormat, RoomText));
+	}
+
+	for (int32 Index = 0; Index < PlayerCount; ++Index)
+	{
+		const FQuitLobbyPlayer& Player = Info.Players[Index];
+		FQuitLobbyMember* Member = LobbyMembers.Find(PlayerIds[Index]);
+
+		// 처음 보는 사람: 기억만 해 둔다. 로비를 열 때부터 있던 사람(나 포함)은 "들어왔어요"를 띄우지 않는다.
+		if (!Member)
+		{
+			FQuitLobbyMember& NewMember = LobbyMembers.Add(PlayerIds[Index]);
+			NewMember.Name = Player.PlayerName;
+			NewMember.bReady = Player.bReady;
+			NewMember.JoinTime = Now;
+			NewMember.bJoinAnnounced = !bLobbyOpened;
+			continue;
+		}
+
+		// 이름이 "PC-…"에서 닉네임으로 바뀌면 따라간다. (나갔을 때 마지막 이름으로 알리려고)
+		Member->Name = Player.PlayerName;
+
+		// 들어온 지 LobbyJoinNoticeDelay초가 지나면 "들어왔어요" (그사이 이름이 닉네임으로 바뀌어 있다)
+		if (!Member->bJoinAnnounced && Now - Member->JoinTime >= LobbyJoinNoticeDelay)
+		{
+			Member->bJoinAnnounced = true;
+			HUDWidget->AddLobbyNotice(FText::Format(LobbyJoinedFormat, Player.PlayerName, PlayerCount, LobbyMaxPlayers));
+		}
+
+		// 준비 상태가 바뀌었으면
+		if (Member->bReady != Player.bReady)
+		{
+			Member->bReady = Player.bReady;
+			HUDWidget->AddLobbyNotice(FText::Format(Player.bReady ? LobbyReadyFormat : LobbyUnreadyFormat, Player.PlayerName));
+		}
+	}
+
+	// 지난번엔 있었는데 이번엔 없는 사람 = 나간 사람
+	for (auto It = LobbyMembers.CreateIterator(); It; ++It)
+	{
+		if (PlayerIds.Contains(It.Key()))
+		{
+			continue;
+		}
+
+		// "들어왔어요"를 띄운 사람만 나갔다고 알린다. (들어오자마자 나가면 둘 다 조용히)
+		if (It.Value().bJoinAnnounced)
+		{
+			HUDWidget->AddLobbyNotice(FText::Format(LobbyLeftFormat, It.Value().Name, PlayerCount, LobbyMaxPlayers));
+		}
+		It.RemoveCurrent();
+	}
+
+	bLobbyOpened = true;
+
+	// 카드는 자리 순서대로
+	Info.Players.Sort([](const FQuitLobbyPlayer& A, const FQuitLobbyPlayer& B)
+	{
+		return A.SeatNumber < B.SeatNumber;
+	});
+
+	// 처음이거나 바뀌었을 때만 다시 그린다. (처음 부를 때 로비가 뜨고 UI 조작 모드로 바뀐다)
+	if (!HUDWidget->IsLobbyShown() || !IsSameLobby(Info, LastLobbyInfo))
+	{
+		LastLobbyInfo = Info;
+		HUDWidget->ShowLobby(Info);
+	}
+}
+
+void AQuitHUD::ResetLobby()
+{
+	LastLobbyInfo = FQuitLobbyInfo();
+	LobbyMembers.Reset();
+	bLobbyOpened = false;
+	bLocalLobbyReady = false;
+
+	if (HUDWidget)
+	{
+		HUDWidget->ClearLobbyNotices();
+	}
+}
+
+bool AQuitHUD::IsPlayerReady(const APlayerState* PlayerState) const
+{
+	// TODO(성은님 준비 상태): PlayerState에 준비 값이 생기면 여기서 그 값을 읽는다.
+	//   예) const AQTPlayerState* QTPlayerState = Cast<AQTPlayerState>(PlayerState); return QTPlayerState && QTPlayerState->(준비 값);
+	// 지금은 테스트용: 내 카드만 내 준비 버튼 상태를 따르고, 다른 사람은 모두 "대기 중"이다.
+	const APlayerController* PC = GetOwningPlayerController();
+	return PC && PlayerState && PlayerState == PC->GetPlayerState<APlayerState>() && bLocalLobbyReady;
+}
+
+bool AQuitHUD::IsSameLobby(const FQuitLobbyInfo& A, const FQuitLobbyInfo& B)
+{
+	if (!A.RoomName.EqualTo(B.RoomName) || A.MaxPlayers != B.MaxPlayers || A.Players.Num() != B.Players.Num())
+	{
+		return false;
+	}
+
+	for (int32 Index = 0; Index < A.Players.Num(); ++Index)
+	{
+		const FQuitLobbyPlayer& PlayerA = A.Players[Index];
+		const FQuitLobbyPlayer& PlayerB = B.Players[Index];
+		if (!PlayerA.PlayerName.EqualTo(PlayerB.PlayerName)
+			|| PlayerA.SeatNumber != PlayerB.SeatNumber
+			|| !PlayerA.SeatColor.Equals(PlayerB.SeatColor)
+			|| PlayerA.bIsMe != PlayerB.bIsMe
+			|| PlayerA.bIsHost != PlayerB.bIsHost
+			|| PlayerA.bReady != PlayerB.bReady)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void AQuitHUD::HandleLobbyReadyClicked()
+{
+	// TODO(성은님 준비 상태): 서버 RPC로 준비 / 준비 취소를 보낸다.
+	//   예) MyPlayerState->(준비 RPC)(!IsPlayerReady(MyPlayerState));
+	//   서버가 준비 값을 바꾸면 모두에게 복제되고, RefreshLobby가 0.1초 안에 모두의 화면에 반영한다. (여기서 화면을 직접 바꿀 필요 없음)
+	// 지금은 테스트용으로 내 화면에서만 바꾼다. (다른 사람 화면에는 안 보이고, 경기 시작 조건에도 안 들어간다)
+	bLocalLobbyReady = !bLocalLobbyReady;
+}
+
+void AQuitHUD::HandleLobbyLeaveClicked()
+{
+	// 진짜 로비(경기 시작 전)일 때만 메뉴로 간다. (테스트 맵에서 미리보기로 띄운 로비는 아무것도 안 함)
+	const UWorld* World = GetWorld();
+	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::WaitingToStart || MainMenuLevel.IsNull())
+	{
+		return;
+	}
+
+	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
+	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
 
 void AQuitHUD::RefreshMyFloor()
@@ -559,11 +956,331 @@ void AQuitHUD::FillInventorySlot(int32 SlotIndex, const UItemDefinition* Item, b
 	HUDWidget->SetInventorySlot(SlotIndex, Icon, Item->DisplayName, bIsMissionItem);
 }
 
+void AQuitHUD::RefreshTodoList(const AQTPlayerState* MyPlayerState)
+{
+	UWorld* World = GetWorld();
+	const APlayerController* PC = GetOwningPlayerController();
+
+	// 내가 몇 층인지 모르면(층 위치 FloorCenters가 비어 있는 맵) 넘어간다. 그때 포스트잇은 테스트 키에 맡긴다.
+	if (!World || !PC || LastMyFloor == INDEX_NONE)
+	{
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	TArray<FQuitTodoEntry> Entries;
+
+	for (TActorIterator<AMissionActor> It(World); It; ++It)
+	{
+		AMissionActor* Mission = *It;
+		if (!IsValid(Mission))
+		{
+			continue;
+		}
+
+		// 쿨타임이 막 켜졌으면 다시 열리는 시각을 적어 둔다. 다른 층 미션도 본다. (그 층에 갔을 때 남은 시간이 맞게)
+		const TWeakObjectPtr<AMissionActor> Key(Mission);
+		if (Mission->isOnCooldown)
+		{
+			if (!MissionsOnCooldown.Contains(Key))
+			{
+				MissionsOnCooldown.Add(Key);
+
+				// 처음 한 번 다 읽기 전(접속 직후)에 이미 쿨타임이면 언제 시작했는지 몰라서 시각을 안 적는다.
+				if (bSnapshotReady)
+				{
+					MissionReopenAt.Add(Key, Now + Mission->cooldownTime);
+				}
+			}
+		}
+		else
+		{
+			MissionsOnCooldown.Remove(Key);
+			MissionReopenAt.Remove(Key);
+		}
+
+		// 내가 있는 층의 미션만. 엘리베이터 · 공용 미션과 설정이 안 된 미션(이름 없음)은 뺀다.
+		const int32 Number = GetMissionNumber(Mission);
+		if (GetFloorAt(Mission->GetActorLocation()) != LastMyFloor
+			|| TodoHiddenMissionNumbers.Contains(Number)
+			|| Mission->missionName.IsEmpty())
+		{
+			continue;
+		}
+
+		FQuitTodoEntry Entry;
+		Entry.Number = Number;
+		Entry.Title = Mission->missionName;
+		Entry.Score = Mission->rewardScore;
+
+		if (Mission->isOnCooldown)
+		{
+			// 완료: 줄을 긋고 "0:40 뒤 다시 열림". 시각을 모르면 0 → 카운트다운 없이 완료로만 보인다.
+			Entry.State = EQuitTodoState::Done;
+			if (const double* ReopenAt = MissionReopenAt.Find(Key))
+			{
+				Entry.ReopenSeconds = static_cast<float>(FMath::Max(0.0, *ReopenAt - Now));
+			}
+		}
+		else if (Mission->bRequiresItem && MyPlayerState && MyPlayerState->has_mission_item(Mission->requiredItemId))
+		{
+			// 지금 가능: 필요한 아이템을 들고 있다. (미션 쪽 아이템 검사와 같은 함수)
+			Entry.State = EQuitTodoState::Ready;
+			Entry.SubText = FText::FromString(TEXT("필요한 아이템을 들고 있어요"));
+		}
+		else
+		{
+			Entry.State = EQuitTodoState::Open;
+			if (Mission->isMissionStarted && Mission->GetOwner() != PC)
+			{
+				Entry.SubText = FText::FromString(TEXT("다른 사람이 하는 중"));
+			}
+			else if (Mission->bRequiresItem)
+			{
+				Entry.SubText = FText::FromString(TEXT("아이템이 있어야 해요"));
+			}
+		}
+
+		Entries.Add(Entry);
+	}
+
+	// 번호 순 (7. 8. 9. ...)
+	Entries.Sort([](const FQuitTodoEntry& A, const FQuitTodoEntry& B) { return A.Number < B.Number; });
+
+	// 층이 바뀌었거나 목록이 바뀌었을 때만 다시 그린다. (0.1초마다 다시 그리면 줄이 계속 새로 만들어진다)
+	if (LastMyFloor != LastTodoFloor || !IsSameTodoList(Entries, LastTodoEntries))
+	{
+		LastTodoFloor = LastMyFloor;
+		LastTodoEntries = Entries;
+		HUDWidget->SetTodoList(LastMyFloor, Entries);
+	}
+}
+
+int32 AQuitHUD::GetMissionNumber(const AMissionActor* Mission)
+{
+	if (!Mission)
+	{
+		return 0;
+	}
+
+	// 미션 데이터 행 이름에서 숫자만 뽑는다. "M007" → "007" → 7
+	FString Digits;
+	for (const TCHAR Char : Mission->missionDataRow.RowName.ToString())
+	{
+		if (FChar::IsDigit(Char))
+		{
+			Digits.AppendChar(Char);
+		}
+	}
+	return Digits.IsEmpty() ? 0 : FCString::Atoi(*Digits);
+}
+
+bool AQuitHUD::IsSameTodoList(const TArray<FQuitTodoEntry>& A, const TArray<FQuitTodoEntry>& B)
+{
+	if (A.Num() != B.Num())
+	{
+		return false;
+	}
+
+	for (int32 Index = 0; Index < A.Num(); ++Index)
+	{
+		const FQuitTodoEntry& X = A[Index];
+		const FQuitTodoEntry& Y = B[Index];
+		if (X.Number != Y.Number || !X.Title.EqualTo(Y.Title) || X.Score != Y.Score || X.State != Y.State
+			|| !X.SubText.EqualTo(Y.SubText))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 void AQuitHUD::AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message)
 {
 	if (bSnapshotReady && HUDWidget)
 	{
 		HUDWidget->AddLog(Type, PlayerName, Message);
+	}
+}
+
+void AQuitHUD::RefreshInteractOutline()
+{
+	APlayerController* PC = GetOwningPlayerController();
+	if (!PC || !InteractOutlineMaterial)
+	{
+		return;
+	}
+
+	AActor* NewMission = nullptr;
+	AActor* NewPickup = nullptr;
+
+	// 결과 화면 · 메신저 창이 떠 있는 동안은 키보드가 UI로만 가서 E가 안 먹는다. → 외곽선도 끈다.
+	const APawn* MyPawn = PC->GetPawn();
+	const bool bUIOnly = HUDWidget && (HUDWidget->IsResultShown() || HUDWidget->IsMessengerOpen() || HUDWidget->IsLobbyShown());
+	if (MyPawn && !bUIOnly)
+	{
+		const FRotator ControlRotation = PC->GetControlRotation();
+
+		// 미션: E를 누르면 실행될 미션. 지금 시작할 수 없는 미션(쿨타임 · 다른 사람이 하는 중)이면 E가 소용없으니 외곽선을 안 켠다.
+		// 내가 하는 중인 미션(꾹 누르기 · 연타)은 계속 켜 둔다. (미션 주인 = 시작한 사람의 플레이어 컨트롤러)
+		AMissionActor* Mission = FindAimedMission(MyPawn, ControlRotation);
+		if (Mission && !Mission->isOnCooldown && (!Mission->isMissionStarted || Mission->GetOwner() == PC))
+		{
+			NewMission = Mission;
+		}
+
+		// 아이템 · 사직서: 화면 가운데에서 E로 주울 것. 선은 카메라 위치에서 쏜다.
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		NewPickup = FindAimedPickup(MyPawn, ViewLocation, ControlRotation);
+	}
+
+	// 바뀐 것만 끄고 켠다. (같은 물건이면 그대로)
+	if (OutlinedMission.Get() != NewMission)
+	{
+		SetOutline(OutlinedMission.Get(), false);
+		SetOutline(NewMission, true);
+		OutlinedMission = NewMission;
+	}
+	if (OutlinedPickup.Get() != NewPickup)
+	{
+		SetOutline(OutlinedPickup.Get(), false);
+		SetOutline(NewPickup, true);
+		OutlinedPickup = NewPickup;
+	}
+}
+
+AMissionActor* AQuitHUD::FindAimedMission(const APawn* MyPawn, const FRotator& ControlRotation) const
+{
+	// 미션 쪽 E 판정(AMissionActor::onInteractPressed)과 같은 규칙. 미션 쪽 규칙이 바뀌면 여기도 같이 바꾼다.
+	// 1. 미션 범위(구) 안에 있는 미션만
+	// 2. 바라보는 방향(수평)과 미션 방향이 OutlineMissionLookDot 이상 맞는 것만
+	// 3. 그중 방향이 가장 잘 맞는 것. 거의 같으면 더 가까운 것
+	UWorld* World = GetWorld();
+	const FVector LookDirection = ControlRotation.Vector().GetSafeNormal2D();
+	if (!World || !MyPawn || LookDirection.IsNearlyZero())
+	{
+		return nullptr;
+	}
+
+	AMissionActor* Best = nullptr;
+	float BestDot = -1.f;
+	float BestDistanceSquared = 0.f;
+
+	for (TActorIterator<AMissionActor> It(World); It; ++It)
+	{
+		AMissionActor* Candidate = *It;
+		if (!IsValid(Candidate) || !IsValid(Candidate->interactionSphere))
+		{
+			continue;
+		}
+
+		// 범위 밖이면 E가 안 먹는다.
+		if (!Candidate->interactionSphere->IsOverlappingActor(MyPawn))
+		{
+			continue;
+		}
+
+		const FVector ToMission = Candidate->GetActorLocation() - MyPawn->GetActorLocation();
+		const FVector MissionDirection = ToMission.GetSafeNormal2D();
+		if (MissionDirection.IsNearlyZero())
+		{
+			continue;
+		}
+
+		// 바라보는 방향에서 벗어나면 제외
+		const float Dot = FVector::DotProduct(LookDirection, MissionDirection);
+		if (Dot < OutlineMissionLookDot)
+		{
+			continue;
+		}
+
+		const float DistanceSquared = ToMission.SizeSquared2D();
+		if (!Best || Dot > BestDot + 0.001f || (FMath::IsNearlyEqual(Dot, BestDot, 0.001f) && DistanceSquared < BestDistanceSquared))
+		{
+			Best = Candidate;
+			BestDot = Dot;
+			BestDistanceSquared = DistanceSquared;
+		}
+	}
+	return Best;
+}
+
+AActor* AQuitHUD::FindAimedPickup(const APawn* MyPawn, const FVector& ViewLocation, const FRotator& ControlRotation) const
+{
+	// 캐릭터 줍기 판정(AQUITCharacter::FindPickupTarget)과 같은 규칙. 캐릭터 쪽 규칙이 바뀌면 여기도 같이 바꾼다.
+	// 카메라에서 화면 가운데로 OutlinePickupRange만큼 선을 쏴서, 벽에 막히기 전에 처음 닿는 아이템 · 사직서 하나
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	const FVector End = ViewLocation + ControlRotation.Vector() * OutlinePickupRange;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(MyPawn);   // 내 몸은 무시
+	Params.bTraceComplex = true;      // 충돌 모양이 없는 아이템 메시도 맞게 메시 모양 그대로 검사
+
+	// Multi: 통과(Overlap) 충돌인 아이템도 결과에 들어온다. 벽(Block)에 닿으면 거기서 멈춘다. 결과는 가까운 순서
+	TArray<FHitResult> Hits;
+	World->LineTraceMultiByChannel(Hits, ViewLocation, End, ECC_Visibility, Params);
+
+	const AQTGameState* GameState = World->GetGameState<AQTGameState>();
+	for (const FHitResult& Hit : Hits)
+	{
+		AActor* HitActor = Hit.GetActor();
+		if (!HitActor)
+		{
+			continue;
+		}
+
+		if (HitActor->ActorHasTag(TEXT("QTLetter")))
+		{
+			// 사직서는 바닥에 있을 때(처음 자리 · 떨어짐)만 주울 수 있다. 풀리기 전이거나 누가 들고 있으면 외곽선 없음
+			// QT 게임 모드가 아닌 테스트 맵은 GameState가 없어서 그냥 켠다.
+			const bool bOnFloor = !GameState
+				|| GameState->get_letter_state() == EQTLetterState::AtSpawn
+				|| GameState->get_letter_state() == EQTLetterState::Dropped;
+			return bOnFloor ? HitActor : nullptr;
+		}
+
+		if (HitActor->IsA<AItemPickup>())
+		{
+			return HitActor;
+		}
+	}
+	return nullptr;
+}
+
+void AQuitHUD::SetOutline(AActor* Actor, bool bOn)
+{
+	if (!IsValid(Actor))
+	{
+		return;
+	}
+
+	// 이 액터 + 여기에 붙어 있는 액터(미션 액터 밑에 붙인 소품 등)의 메시 전부
+	// 미션 액터는 보이는 메시 없이 범위(구)만 있을 수 있어서, 소품을 미션 액터에 붙여 두면 그 소품에 선이 그려진다.
+	TArray<AActor*> Actors;
+	Actor->GetAttachedActors(Actors, true, true);
+	Actors.Add(Actor);
+
+	for (AActor* Each : Actors)
+	{
+		if (!IsValid(Each))
+		{
+			continue;
+		}
+
+		TArray<UMeshComponent*> Meshes;
+		Each->GetComponents<UMeshComponent>(Meshes);
+		for (UMeshComponent* Mesh : Meshes)
+		{
+			// Custom Depth에도 그리게 한다. 외곽선 머티리얼은 Custom Depth에 그려진 모양의 둘레에 선을 긋는다.
+			// 그리기 설정이라 복제되지 않고 내 컴퓨터에서만 바뀐다.
+			Mesh->SetRenderCustomDepth(bOn);
+		}
 	}
 }
 
@@ -631,6 +1348,23 @@ FText AQuitHUD::GetDisplayName(const AQTGameState* GameState, const APlayerState
 
 	// 이름이 아직 복제되지 않았으면 자리 번호로
 	return FText::FromString(FString::Printf(TEXT("회사원 %d"), GetSeatNumber(GameState, PlayerState)));
+}
+
+const APlayerState* AQuitHUD::FindPlayerStateById(const AQTGameState* GameState, int32 PlayerId)
+{
+	if (!GameState)
+	{
+		return nullptr;
+	}
+
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (PlayerState && PlayerState->GetPlayerId() == PlayerId)
+		{
+			return PlayerState;
+		}
+	}
+	return nullptr;
 }
 
 bool AQuitHUD::IsSameRanking(const TArray<FQuitRankingEntry>& A, const TArray<FQuitRankingEntry>& B)

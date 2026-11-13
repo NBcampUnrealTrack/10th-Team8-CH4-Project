@@ -146,7 +146,10 @@ void UQuitResultWidget::ApplyResult(const FQuitResultInfo& Info)
 		}
 		if (CardSeatText)
 		{
-			CardSeatText->SetText(FText::Format(SeatFormat, FText::AsNumber(First->SeatNumber)));
+			// 결과가 나온 뒤 방을 나간 사람은 자리를 몰라서 "N번 자리" 대신 "출장 중"
+			CardSeatText->SetText((First->bLeft || First->SeatNumber <= 0)
+				? LeftSeatText
+				: FText::Format(SeatFormat, FText::AsNumber(First->SeatNumber)));
 		}
 		if (CardNameText)
 		{

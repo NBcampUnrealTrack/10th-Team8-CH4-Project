@@ -7,6 +7,8 @@
 #include "FrameWork/QTTypes.h"              // EQTMatchPhase · EQTLetterState를 쓰려고 (성은님 파트)
 #include "UI/QuitRankingRowWidget.h"        // FQuitRankingEntry를 쓰려고
 #include "UI/QuitGameLogRowWidget.h"        // EQuitLogType을 쓰려고
+#include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
+#include "UI/QuitLobbyWidget.h"             // FQuitLobbyInfo를 쓰려고
 #include "QuitHUD.generated.h"
 
 class UQuitHUDWidget;
@@ -19,6 +21,26 @@ class APawn;
 class APlayerState;
 class AQTGameState;
 class AQTPlayerState;
+class AMissionActor;
+class UMaterialInterface;
+class APostProcessVolume;
+class UWorld;
+
+/** 로비 소식용으로 HUD가 기억해 두는 참가자 한 명 (지난번에 본 이름 · 준비 상태 · 들어온 시각). 블루프린트에는 안 보인다. */
+struct FQuitLobbyMember
+{
+	/** 지난번에 본 이름. 나갔을 때 "○○ 님이 나갔어요"에 쓴다. (나간 뒤에는 PlayerState가 없어서) */
+	FText Name;
+
+	/** 지난번에 본 준비 상태. 바뀌면 "준비했어요" / "준비를 취소했어요" */
+	bool bReady = false;
+
+	/** 처음 본 시각(이 컴퓨터 시계). "들어왔어요"는 이 시각에서 조금 지난 뒤에 띄운다. */
+	double JoinTime = 0.0;
+
+	/** "들어왔어요"를 이미 띄웠는지 */
+	bool bJoinAnnounced = false;
+};
 
 /**
   QUIT의 HUD 매니저 (담당: UI 파트)
@@ -37,6 +59,15 @@ class AQTPlayerState;
 	(내 캐릭터 명찰은 명찰 컴포넌트가 숨긴다. 내 정보는 사원증에 있어서)
   - 내 인벤토리 두 칸에 들고 있는 아이템의 아이콘 · 이름을 넣는다. (0번 칸 = 일반 아이템: Q 사용 · G 버리기, 1번 칸 = 미션 아이템)
 	아이콘 · 이름은 아이템 DA(UItemDefinition)의 Icon · DisplayName을 쓴다. 아이템이 바뀐 칸만 다시 채운다.
+  - 경기가 끝나면 결과 화면을 띄운다. 순위 · 분노 게이지 · 누가 퇴사했는지는 서버가 정한 결과(FQTMatchResult)를 그대로 쓰고,
+	방 이름은 방장 닉네임으로 "TIL장인의 방"처럼 만든다. 결과 화면의 "나가기"를 누르면 메인 메뉴 맵으로 돌아간다.
+  - 메인 메뉴에서 정한 닉네임(UQuitNicknameSubsystem)으로 내 이름을 바꿔 달라고 서버에 요청한다. (맵이 열릴 때 한 번)
+  - 포스트잇 "오늘의 할 일"에 내가 있는 층의 미션을 넣는다. (열림 · 지금 가능(필요한 아이템을 듦) · 완료(쿨타임, 다시 열림까지 카운트다운))
+  - 지금 E를 누르면 반응할 물건에 외곽선을 그린다. (근처에서 에임을 대면 켜짐, 내 화면에서만)
+	미션은 미션 쪽 E 판정과, 아이템 · 사직서는 캐릭터 줍기 판정과 같은 규칙으로 골라서 "외곽선이 켜진 물건 = E를 누르면 실행되는 것"이 되게 한다.
+  - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
+	들어옴 · 나감 · 준비를 로비 소식으로 한 줄씩 남긴다. 경기가 시작되면 로비를 닫는다.
+	준비 상태는 아직 서버 쪽 값이 없어서 IsPlayerReady · HandleLobbyReadyClicked 두 함수만 나중에 성은님 코드와 연결하면 된다.
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -72,6 +103,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	/** HUD가 없어질 때: 켜 둔 외곽선을 끄고, 외곽선용으로 만든 Post Process Volume을 지운다. */
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** 게임이 시작되면 만들 HUD 위젯 클래스. BP_QuitHUD에서 WBP_HUD를 넣는다. */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI")
@@ -134,12 +168,112 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Inventory")
 	TObjectPtr<UTexture2D> MissingItemIcon;
 
+	/** 결과 화면의 방 이름. {0} = 방장 닉네임 → "TIL장인의 방"
+	 *  방장 = 맵을 연 사람 = 제일 먼저 들어온 사람(PlayerId가 제일 작은 사람) = 1번 자리라서, 따로 복제하지 않아도 모든 컴퓨터에서 같은 이름이 나온다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result")
+	FText RoomNameFormat = FText::FromString(TEXT("{0}의 방"));
+
+	/** 결과 화면 아래 "N초 뒤 다 같이 로비로 돌아가요" 안내의 초. 0이면 안내를 숨긴다.
+	 *  아직 결과 화면 뒤에 저절로 로비로 옮기는 기능이 없어서 0으로 둔다. 서버가 N초 뒤에 맵을 다시 열게 되면(성은님 파트) 그 N으로 맞춘다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result", meta = (ClampMin = "0"))
+	float ResultReturnSeconds = 0.f;
+
+	/** 결과 화면에서 "나가기"를 누르면 돌아갈 메인 메뉴 맵 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result")
+	TSoftObjectPtr<UWorld> MainMenuLevel = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/LSH/UI/Menu/L_MainMenu.L_MainMenu")));
+
+	/** 포스트잇 "오늘의 할 일"에 넣지 않는 미션 번호. 엘리베이터 미션(20 · 21)과 여러 층에 있는 미션(22 · 23)은
+	 *  포스트잇 꼬리글("엘리베이터 · 공용 미션은 Tab에서")대로 Tab 목록에서 보여 준다. 기본값은 생성자에서 넣는다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Todo")
+	TArray<int32> TodoHiddenMissionNumbers;
+
+	/** 상호작용 대상 외곽선 효과(포스트 프로세스 머티리얼). BP_QuitHUD에서 M_PP_InteractOutline을 넣는다. 비워 두면 외곽선을 쓰지 않는다.
+	 *  HUD가 이 컴퓨터에만 있는 Post Process Volume(범위 무제한)을 하나 만들어서 붙인다.
+	 *  → 맵의 Post Process Volume이나 캐릭터 BP를 고치지 않아도 되고, 다른 사람 화면에는 안 보인다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Outline")
+	TObjectPtr<UMaterialInterface> InteractOutlineMaterial;
+
+	/** 외곽선 대상을 몇 초마다 다시 찾을지. 에임을 따라가야 해서 게임 값 읽기(0.1초)보다 짧게 둔다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Outline", meta = (ClampMin = "0.01"))
+	float OutlineRefreshInterval = 0.05f;
+
+	/** 아이템 · 사직서 외곽선 거리(cm). 캐릭터의 E 줍기 거리(BP_QUITCharacter의 Pickup Range, 기본 200)와 같게 맞춘다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Outline", meta = (ClampMin = "0"))
+	float OutlinePickupRange = 200.f;
+
+	/** 미션 외곽선: 바라보는 방향과 미션 방향이 이만큼 맞아야 켜진다. (내적. 0.9 = 약 26도 안)
+	 *  미션 쪽 E 판정(AMissionActor::onInteractPressed의 minLookDot)과 같은 값이어야 외곽선이 켜진 미션이 실제로 실행된다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Outline", meta = (ClampMin = "0", ClampMax = "1"))
+	float OutlineMissionLookDot = 0.9f;
+
+	/** 로비 최대 인원(카드 수). 인원 "3 / 4"의 4 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby", meta = (ClampMin = "1"))
+	int32 LobbyMaxPlayers = 4;
+
+	/** 누가 들어왔을 때 "들어왔어요" 소식을 띄우기까지 기다리는 시간(초).
+	 *  들어온 직후에는 이름이 온라인 서브시스템 이름("PC-…")이었다가 닉네임으로 바뀌어서, 바뀐 뒤의 이름으로 띄우려고 기다린다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby", meta = (ClampMin = "0"))
+	float LobbyJoinNoticeDelay = 1.f;
+
+	/** 로비를 처음 열 때 소식. {0} = 방 이름 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyWelcomeFormat = FText::FromString(TEXT("{0}에 들어왔어요 · 모두 준비하면 바로 시작해요"));
+
+	/** 누가 들어왔을 때 소식. {0} = 이름, {1} = 지금 인원, {2} = 최대 인원 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyJoinedFormat = FText::FromString(TEXT("{0} 님이 들어왔어요 · {1} / {2}"));
+
+	/** 누가 나갔을 때 소식. {0} = 이름, {1} = 지금 인원, {2} = 최대 인원 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyLeftFormat = FText::FromString(TEXT("{0} 님이 나갔어요 · {1} / {2}"));
+
+	/** 누가 준비했을 때 소식. {0} = 이름 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyReadyFormat = FText::FromString(TEXT("{0} 님이 준비했어요"));
+
+	/** 누가 준비를 취소했을 때 소식. {0} = 이름 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyUnreadyFormat = FText::FromString(TEXT("{0} 님이 준비를 취소했어요"));
+
 private:
 	/** 게임 값을 읽어서 바뀐 것만 HUD에 넣는다. RefreshInterval마다 불린다. */
 	void RefreshFromGame();
 
-	/** 남은 시간 · 근무 시작 / 끝 로그 */
+	/** 남은 시간 · 근무 시작 / 끝 로그 · 끝나면 결과 화면 */
 	void RefreshMatch(const AQTGameState* GameState);
+
+	/** 결과 화면을 채워서 띄운다. 경기가 끝나고 끝난 이유(시간 종료 · 퇴사)가 왔을 때 한 번 불린다. */
+	void ShowMatchResult(const AQTGameState* GameState, const FQTMatchResult& Result);
+
+	/** 결과 화면의 방 이름 "TIL장인의 방". 방장을 못 찾으면 빈 글자 (→ 결과 화면은 WBP에 적어 둔 방 이름을 쓴다) */
+	FText MakeRoomName(const AQTGameState* GameState) const;
+
+	/** 결과 화면에서 "나가기"를 눌렀을 때: 경기가 진짜 끝났으면 메인 메뉴 맵으로 간다. */
+	UFUNCTION()
+	void HandleResultLeaveClicked();
+
+	/** 경기 시작 전(대기 시간): 로비 화면을 띄우고 참가자 · 준비 상태를 넣는다. 바뀌었을 때만 다시 그린다.
+	 *  지난번과 비교해서 들어옴 · 나감 · 준비 소식도 여기서 남긴다. */
+	void RefreshLobby(const AQTGameState* GameState);
+
+	/** 로비를 닫을 때(경기 시작) 기억해 둔 로비 값 · 소식을 비운다. */
+	void ResetLobby();
+
+	/** 이 플레이어가 준비했는지.
+	 *  TODO(성은님 준비 상태): 지금은 서버 쪽 준비 값이 없어서 내 준비 버튼 상태(bLocalLobbyReady)만 내 카드에 보인다. */
+	bool IsPlayerReady(const APlayerState* PlayerState) const;
+
+	/** 로비 값 두 개가 같은지. 같으면 다시 그리지 않는다. */
+	static bool IsSameLobby(const FQuitLobbyInfo& A, const FQuitLobbyInfo& B);
+
+	/** 로비에서 "준비" / "준비 취소"를 눌렀을 때.
+	 *  TODO(성은님 준비 상태): 서버 RPC로 준비 값을 보내게 바꾼다. 지금은 내 화면에서만 바뀐다. */
+	UFUNCTION()
+	void HandleLobbyReadyClicked();
+
+	/** 로비에서 "나가기"를 눌렀을 때: 진짜 로비(경기 시작 전)면 메인 메뉴 맵으로 간다. */
+	UFUNCTION()
+	void HandleLobbyLeaveClicked();
 
 	/** 내 캐릭터가 있는 층 */
 	void RefreshMyFloor();
@@ -153,6 +287,19 @@ private:
 	/** 메신저 창이 열려 있으면 부장과의 거리를 보고 경고 띠를 켜고 끈다. GameState가 없어도 돈다. */
 	void RefreshBossWarning();
 
+	/** 지금 E를 누르면 반응할 물건에 외곽선을 켜고, 아니게 된 물건은 끈다. (미션 하나 + 화면 가운데 아이템 · 사직서 하나)
+	 *  OutlineRefreshInterval마다 불린다. GameState가 없어도 돈다. (테스트 맵에서도 확인할 수 있게) */
+	void RefreshInteractOutline();
+
+	/** E를 누르면 실행될 미션. 미션 쪽 판정과 같은 규칙: 범위(구) 안 + 바라보는 방향(수평)에 가장 가까운 것. 없으면 nullptr */
+	AMissionActor* FindAimedMission(const APawn* MyPawn, const FRotator& ControlRotation) const;
+
+	/** 화면 가운데에서 E로 주울 아이템 · 사직서. 캐릭터 줍기 판정과 같은 규칙. 없으면 nullptr */
+	AActor* FindAimedPickup(const APawn* MyPawn, const FVector& ViewLocation, const FRotator& ControlRotation) const;
+
+	/** 액터(와 거기에 붙어 있는 액터)의 메시에 외곽선을 켜고 끈다. Custom Depth에 그리게 하면 외곽선 머티리얼이 그 둘레에 선을 그린다. */
+	static void SetOutline(AActor* Actor, bool bOn);
+
 	/** 모든 회사원 명찰에 이름 · 자리 색 · 사직서 · 스턴을 넣는다. 명찰이 없는 캐릭터에는 붙인다. */
 	void RefreshNameplates(const AQTGameState* GameState);
 
@@ -161,6 +308,15 @@ private:
 
 	/** 내 인벤토리 두 칸. 들고 있는 아이템이 바뀐 칸만 다시 채운다. (줍기 · Q 사용 · G 버리기) */
 	void RefreshInventory(const AQTPlayerState* MyPlayerState);
+
+	/** 포스트잇 "오늘의 할 일": 내가 있는 층의 미션을 번호 순으로 넣는다. 목록이 바뀌었을 때만 다시 그린다. */
+	void RefreshTodoList(const AQTPlayerState* MyPlayerState);
+
+	/** 미션 번호. 미션 데이터 행 이름 "M007" → 7. 숫자가 없으면 0 */
+	static int32 GetMissionNumber(const AMissionActor* Mission);
+
+	/** 포스트잇 목록 두 개가 같은지. (다시 열림 남은 초는 줄이 스스로 세니까 비교에서 뺀다) */
+	static bool IsSameTodoList(const TArray<FQuitTodoEntry>& A, const TArray<FQuitTodoEntry>& B);
 
 	/** 인벤토리 칸 하나에 아이템의 아이콘 · 이름을 넣는다. Item이 nullptr이면 칸을 비운다. */
 	void FillInventorySlot(int32 SlotIndex, const UItemDefinition* Item, bool bIsMissionItem);
@@ -183,6 +339,9 @@ private:
 	/** 화면에 보일 이름. 이름이 아직 안 왔으면 "회사원 2"처럼 자리 번호로 */
 	static FText GetDisplayName(const AQTGameState* GameState, const APlayerState* PlayerState);
 
+	/** PlayerId로 PlayerState를 찾는다. 이미 나간 사람이면 nullptr */
+	static const APlayerState* FindPlayerStateById(const AQTGameState* GameState, int32 PlayerId);
+
 	/** 순위 두 개가 같은지. 같으면 다시 그리지 않는다. */
 	static bool IsSameRanking(const TArray<FQuitRankingEntry>& A, const TArray<FQuitRankingEntry>& B);
 
@@ -201,8 +360,14 @@ private:
 	/** 지난번 매치 상태 */
 	EQTMatchPhase LastPhase = EQTMatchPhase::WaitingToStart;
 
-	/** 끝 로그를 이미 남겼는지 */
+	/** 끝 로그를 이미 남겼는지 (결과 화면도 이게 true가 되는 순간 한 번 띄운다) */
 	bool bEndLogged = false;
+
+	/** 경기 전체 시간(초). 경기 중에 남은 시간 · 지난 비율로 계산해 둔다. 결과 화면 "/ 12:00"에 쓴다. (0 = 아직 모름) */
+	double MatchTotalSeconds = 0.0;
+
+	/** 경기 중에 마지막으로 읽은 남은 시간(초). 끝나면 남은 시간이 0으로 바뀌어서, 퇴사로 끝난 경기 시간은 이걸로 계산한다. */
+	double LastPlayingRemaining = 0.0;
 
 	/** 지난번 내 층 (-1 = 아직 안 넣음) */
 	int32 LastMyFloor = INDEX_NONE;
@@ -238,4 +403,38 @@ private:
 
 	/** 찾아 둔 부장. 아직 못 찾았거나 없어지면 다음에 다시 찾는다. */
 	TWeakObjectPtr<AActor> BossActor;
+
+	/** 지난번 포스트잇에 넣은 층 · 목록 */
+	int32 LastTodoFloor = INDEX_NONE;
+	TArray<FQuitTodoEntry> LastTodoEntries;
+
+	/** 지난번에 쿨타임이던 미션. 쿨타임이 막 켜진 순간을 알려고 기억한다. */
+	TSet<TWeakObjectPtr<AMissionActor>> MissionsOnCooldown;
+
+	/** 미션별로 다시 열리는 시각(이 컴퓨터 시계 기준). 쿨타임이 켜지는 걸 본 순간 "지금 + 쿨타임 시간"으로 적는다.
+	 *  서버가 끝나는 시각을 보내 주지 않아서 켜지는 순간을 보고 계산한다. (접속했을 때 이미 쿨타임이면 몰라서 카운트다운 없이 "완료"만) */
+	TMap<TWeakObjectPtr<AMissionActor>, double> MissionReopenAt;
+
+	/** 외곽선 대상 찾기 타이머 */
+	FTimerHandle OutlineTimer;
+
+	/** 외곽선 효과를 넣어 둔 Post Process Volume. HUD가 BeginPlay에서 이 컴퓨터에만 만든다. (복제 안 됨) */
+	UPROPERTY()
+	TObjectPtr<APostProcessVolume> OutlineVolume;
+
+	/** 지금 외곽선을 켜 둔 미션 · 아이템(사직서). 대상이 바뀌면 이전 것을 끈다. */
+	TWeakObjectPtr<AActor> OutlinedMission;
+	TWeakObjectPtr<AActor> OutlinedPickup;
+
+	/** 지난번 로비 값. 바뀌었을 때만 다시 그린다. */
+	FQuitLobbyInfo LastLobbyInfo;
+
+	/** 로비 소식용: 플레이어(PlayerId)별로 지난번에 본 이름 · 준비 상태 · 들어온 시각 */
+	TMap<int32, FQuitLobbyMember> LobbyMembers;
+
+	/** 로비를 한 번이라도 열었는지. 열 때 이미 방에 있던 사람(나 포함)은 "들어왔어요"를 띄우지 않는다. */
+	bool bLobbyOpened = false;
+
+	/** 테스트용 내 준비 상태. 서버 쪽 준비 값이 생기기 전까지 내 화면에서만 바뀐다. */
+	bool bLocalLobbyReady = false;
 };

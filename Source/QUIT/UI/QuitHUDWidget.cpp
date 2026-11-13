@@ -63,6 +63,13 @@ void UQuitHUDWidget::NativeOnInitialized()
 		ResultWidget->OnLeaveClicked.AddDynamic(this, &UQuitHUDWidget::HandleResultLeaveClicked);
 		ResultWidget->OnLobbyClicked.AddDynamic(this, &UQuitHUDWidget::HandleResultLobbyClicked);
 	}
+
+	// 로비의 준비 · 나가기 버튼이 눌리면 HandleLobby…Clicked가 불리게 연결한다.
+	if (LobbyWidget)
+	{
+		LobbyWidget->OnReadyClicked.AddDynamic(this, &UQuitHUDWidget::HandleLobbyReadyClicked);
+		LobbyWidget->OnLeaveClicked.AddDynamic(this, &UQuitHUDWidget::HandleLobbyLeaveClicked);
+	}
 }
 
 void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
@@ -571,6 +578,61 @@ bool UQuitHUDWidget::IsResultShown() const
 	return ResultWidget && ResultWidget->IsShown();
 }
 
+void UQuitHUDWidget::ShowLobby(const FQuitLobbyInfo& Info)
+{
+	if (!LobbyWidget)
+	{
+		return;
+	}
+
+	// 내용은 부를 때마다 바꾼다. (누가 들어오거나 준비하면 HUD 매니저가 다시 부른다)
+	LobbyWidget->SetLobby(Info);
+
+	// 처음 띄울 때만: 화면을 덮고 키보드 · 마우스를 로비만 받게 한다.
+	// → 대기 시간에는 캐릭터가 못 움직이고, 커서로 준비 버튼을 누른다. (결과 화면 · 메신저와 같은 UI Only 모드)
+	if (!LobbyWidget->IsShown())
+	{
+		LobbyWidget->ShowLobby();
+		if (AQuitHUD* QuitHUD = GetQuitHUD())
+		{
+			QuitHUD->SetUIOnlyInputMode(LobbyWidget);
+		}
+	}
+}
+
+void UQuitHUDWidget::HideLobby()
+{
+	// 이미 닫혀 있으면 아무것도 안 한다. (다른 창이 커서를 쓰고 있을 수 있어서 커서도 건드리지 않음)
+	if (!LobbyWidget || !LobbyWidget->IsShown())
+	{
+		return;
+	}
+
+	LobbyWidget->HideLobby();
+	SetCursorMode(false);   // 커서를 숨기고 게임 조작으로
+}
+
+bool UQuitHUDWidget::IsLobbyShown() const
+{
+	return LobbyWidget && LobbyWidget->IsShown();
+}
+
+void UQuitHUDWidget::AddLobbyNotice(const FText& Message)
+{
+	if (LobbyWidget)
+	{
+		LobbyWidget->AddNotice(Message);
+	}
+}
+
+void UQuitHUDWidget::ClearLobbyNotices()
+{
+	if (LobbyWidget)
+	{
+		LobbyWidget->ClearNotices();
+	}
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
 	// 고르면 창은 닫고(커서도 숨김)
@@ -640,6 +702,16 @@ void UQuitHUDWidget::HandleResultLeaveClicked()
 void UQuitHUDWidget::HandleResultLobbyClicked()
 {
 	OnResultLobbyClicked.Broadcast();
+}
+
+void UQuitHUDWidget::HandleLobbyReadyClicked()
+{
+	OnLobbyReadyClicked.Broadcast();
+}
+
+void UQuitHUDWidget::HandleLobbyLeaveClicked()
+{
+	OnLobbyLeaveClicked.Broadcast();
 }
 
 void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)
