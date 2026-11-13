@@ -1,6 +1,8 @@
 #include "UI/QuitHUD.h"
 #include "UI/QuitHUDWidget.h"
 #include "UI/QuitResultWidget.h"          // 결과 화면에 넘길 FQuitResultInfo · FQuitResultEntry를 쓰려고
+#include "UI/QuitNicknameSubsystem.h"      // 메인 메뉴에서 정한 닉네임을 꺼내려고
+#include "Engine/GameInstance.h"
 #include "UI/QuitNameplateComponent.h"
 #include "UI/QuitNameplateWidget.h"
 #include "FrameWork/QTGameState.h"
@@ -86,8 +88,27 @@ void AQuitHUD::BeginPlay()
 	}
 	HUDWidget->AddToViewport();
 
+	// 결과 화면의 "나가기"를 누르면 메인 메뉴로 돌아가게 연결한다.
+	HUDWidget->OnResultLeaveClicked.AddDynamic(this, &AQuitHUD::HandleResultLeaveClicked);
+
 	// 게임은 게임 조작 모드로 시작한다.
 	SetGameInputMode();
+
+	// 메인 메뉴에서 정한 닉네임으로 내 이름을 바꿔 달라고 서버에 요청한다. (사원증 · 순위 · 명찰 · 결과 화면에 쓰임)
+	// 접속 주소 뒤 ?Name=으로도 보내지만, 엔진이 온라인 서브시스템 이름("PC-…")으로 덮어써서 접속한 뒤에 한 번 더 바꾼다.
+	// SetName은 엔진 기본 기능(ServerChangeName)이라 서버의 게임 모드가 이름을 바꾸고, 모두에게 복제된다.
+	// 메뉴를 거치지 않고 맵을 바로 열면(PIE 테스트) 비어 있어서 그대로 둔다.
+	if (const UGameInstance* GameInstance = GetGameInstance())
+	{
+		if (const UQuitNicknameSubsystem* NicknameSubsystem = GameInstance->GetSubsystem<UQuitNicknameSubsystem>())
+		{
+			const FString Nickname = NicknameSubsystem->GetNickname();
+			if (!Nickname.IsEmpty())
+			{
+				PC->SetName(Nickname);
+			}
+		}
+	}
 
 	// 게임 값을 RefreshInterval마다 읽어서 HUD에 넣는다. 처음 한 번은 바로 읽는다.
 	GetWorldTimerManager().SetTimer(RefreshTimer, this, &AQuitHUD::RefreshFromGame, RefreshInterval, true);
@@ -338,6 +359,21 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 
 	// HUD 위젯이 열려 있던 창을 닫고 결과 화면을 띄운 뒤 커서를 보이게 한다. (WBP_HUD에 ResultWidget이 없으면 아무것도 안 함)
 	HUDWidget->ShowResult(Info);
+}
+
+void AQuitHUD::HandleResultLeaveClicked()
+{
+	// 경기가 진짜 끝났을 때만 메뉴로 간다. (테스트 맵에서 Enter로 띄운 미리보기 결과는 경기 중이라 아무것도 안 함)
+	const UWorld* World = GetWorld();
+	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Ended || MainMenuLevel.IsNull())
+	{
+		return;
+	}
+
+	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
+	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
 
 FText AQuitHUD::MakeRoomName(const AQTGameState* GameState) const

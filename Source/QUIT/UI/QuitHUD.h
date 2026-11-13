@@ -23,6 +23,7 @@ class AQTPlayerState;
 class AMissionActor;
 class UMaterialInterface;
 class APostProcessVolume;
+class UWorld;
 
 /**
   QUIT의 HUD 매니저 (담당: UI 파트)
@@ -42,7 +43,8 @@ class APostProcessVolume;
   - 내 인벤토리 두 칸에 들고 있는 아이템의 아이콘 · 이름을 넣는다. (0번 칸 = 일반 아이템: Q 사용 · G 버리기, 1번 칸 = 미션 아이템)
 	아이콘 · 이름은 아이템 DA(UItemDefinition)의 Icon · DisplayName을 쓴다. 아이템이 바뀐 칸만 다시 채운다.
   - 경기가 끝나면 결과 화면을 띄운다. 순위 · 분노 게이지 · 누가 퇴사했는지는 서버가 정한 결과(FQTMatchResult)를 그대로 쓰고,
-	방 이름은 방장 닉네임으로 "TIL장인의 방"처럼 만든다.
+	방 이름은 방장 닉네임으로 "TIL장인의 방"처럼 만든다. 결과 화면의 "나가기"를 누르면 메인 메뉴 맵으로 돌아간다.
+  - 메인 메뉴에서 정한 닉네임(UQuitNicknameSubsystem)으로 내 이름을 바꿔 달라고 서버에 요청한다. (맵이 열릴 때 한 번)
   - 포스트잇 "오늘의 할 일"에 내가 있는 층의 미션을 넣는다. (열림 · 지금 가능(필요한 아이템을 듦) · 완료(쿨타임, 다시 열림까지 카운트다운))
   - 지금 E를 누르면 반응할 물건에 외곽선을 그린다. (근처에서 에임을 대면 켜짐, 내 화면에서만)
 	미션은 미션 쪽 E 판정과, 아이템 · 사직서는 캐릭터 줍기 판정과 같은 규칙으로 골라서 "외곽선이 켜진 물건 = E를 누르면 실행되는 것"이 되게 한다.
@@ -156,6 +158,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result", meta = (ClampMin = "0"))
 	float ResultReturnSeconds = 0.f;
 
+	/** 결과 화면에서 "나가기"를 누르면 돌아갈 메인 메뉴 맵 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result")
+	TSoftObjectPtr<UWorld> MainMenuLevel = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/LSH/UI/Menu/L_MainMenu.L_MainMenu")));
+
 	/** 포스트잇 "오늘의 할 일"에 넣지 않는 미션 번호. 엘리베이터 미션(20 · 21)과 여러 층에 있는 미션(22 · 23)은
 	 *  포스트잇 꼬리글("엘리베이터 · 공용 미션은 Tab에서")대로 Tab 목록에서 보여 준다. 기본값은 생성자에서 넣는다. */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Todo")
@@ -192,6 +198,10 @@ private:
 
 	/** 결과 화면의 방 이름 "TIL장인의 방". 방장을 못 찾으면 빈 글자 (→ 결과 화면은 WBP에 적어 둔 방 이름을 쓴다) */
 	FText MakeRoomName(const AQTGameState* GameState) const;
+
+	/** 결과 화면에서 "나가기"를 눌렀을 때: 경기가 진짜 끝났으면 메인 메뉴 맵으로 간다. */
+	UFUNCTION()
+	void HandleResultLeaveClicked();
 
 	/** 내 캐릭터가 있는 층 */
 	void RefreshMyFloor();

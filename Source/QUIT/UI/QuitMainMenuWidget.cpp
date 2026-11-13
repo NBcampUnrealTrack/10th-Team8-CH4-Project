@@ -1,0 +1,274 @@
+// QuitMainMenuWidget.cpp
+#include "UI/QuitMainMenuWidget.h"
+#include "UI/QuitNicknameSubsystem.h"        // 맵이 바뀌어도 닉네임이 남게
+#include "Engine/GameInstance.h"
+#include "Components/Button.h"
+#include "Components/EditableTextBox.h"
+#include "Components/TextBlock.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/ConfigCacheIni.h"
+
+// 이 파일 안에서만 쓰는 값
+namespace
+{
+	// 저장 위치: GameUserSettings.ini의 [QuitMainMenu]
+	const TCHAR* MainMenuConfigSection = TEXT("QuitMainMenu");
+
+	// 주소에 넣으면 뜻이 바뀌는 글자. (? = 는 주소 옵션을 나누는 글자, / : # 등도 주소에서 특별한 뜻이 있음)
+	// 띄어쓰기는 HasForbiddenChar가 따로 막는다.
+	const TCHAR* MainMenuNicknameForbidden = TEXT("?=&/\\:#%\"'<>|");
+
+	// IP는 포트를 붙일 수 있어서(192.168.0.12:7777) ':'는 허용한다.
+	const TCHAR* MainMenuIpForbidden = TEXT("?=&/\\#%\"'<>|");
+}
+
+void UQuitMainMenuWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+
+	// 버튼이 눌리면 Handle…Clicked가 불리게 연결한다.
+	if (HostButton)
+	{
+		HostButton->OnClicked.AddDynamic(this, &UQuitMainMenuWidget::HandleHostClicked);
+	}
+	if (JoinButton)
+	{
+		JoinButton->OnClicked.AddDynamic(this, &UQuitMainMenuWidget::HandleJoinClicked);
+	}
+	if (QuitButton)
+	{
+		QuitButton->OnClicked.AddDynamic(this, &UQuitMainMenuWidget::HandleQuitClicked);
+	}
+
+	// 닉네임을 칠 때마다 글자 수를 보고, IP 칸에서 Enter를 치면 참가한다.
+	if (NicknameBox)
+	{
+		NicknameBox->OnTextChanged.AddDynamic(this, &UQuitMainMenuWidget::HandleNicknameChanged);
+	}
+	if (IpBox)
+	{
+		IpBox->OnTextCommitted.AddDynamic(this, &UQuitMainMenuWidget::HandleIpCommitted);
+	}
+}
+
+void UQuitMainMenuWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+
+	LoadLastInput();
+	ShowMessage(FText::GetEmpty());
+
+	// 메뉴는 마우스로 고르고 키보드로 이름을 친다. → 커서를 보이고, 입력을 이 화면에만 보낸다. (뒤의 빈 맵은 조작할 게 없음)
+	// 키보드는 닉네임 칸이 받는다. → 켜자마자 바로 이름을 칠 수 있다.
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(NicknameBox ? NicknameBox->TakeWidget() : TakeWidget());
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PC->SetInputMode(InputMode);
+		PC->SetShowMouseCursor(true);
+	}
+}
+
+void UQuitMainMenuWidget::HostGame()
+{
+	const FString Nickname = GetValidNickname();
+	if (Nickname.IsEmpty())
+	{
+		return;
+	}
+
+	if (GameLevel.IsNull())
+	{
+		ShowMessage(FText::FromString(TEXT("열 게임 맵이 비어 있어요 (WBP_MainMenu의 Game Level)")));
+		return;
+	}
+
+	SaveLastInput(Nickname, IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString());
+	RememberNickname(Nickname);
+	ShowMessage(HostingMessage);
+
+	// listen = 이 컴퓨터가 서버(방장)가 되어 다른 사람의 접속을 받는다.
+	// Name = 내 닉네임. 엔진이 받아서 내 PlayerState 이름으로 넣는다.
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, GameLevel, true, FString::Printf(TEXT("listen?Name=%s"), *Nickname));
+}
+
+void UQuitMainMenuWidget::JoinGame()
+{
+	const FString Nickname = GetValidNickname();
+	if (Nickname.IsEmpty())
+	{
+		return;
+	}
+
+	const FString Ip = IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString();
+	if (Ip.IsEmpty())
+	{
+		ShowMessage(EmptyIpMessage);
+		return;
+	}
+	if (HasForbiddenChar(Ip, MainMenuIpForbidden))
+	{
+		ShowMessage(BadIpMessage);
+		return;
+	}
+
+	APlayerController* PC = GetOwningPlayer();
+	if (!PC)
+	{
+		return;
+	}
+
+	SaveLastInput(Nickname, Ip);
+	RememberNickname(Nickname);
+	ShowMessage(FText::Format(JoiningMessage, FText::FromString(Ip)));
+
+	// 방장 컴퓨터로 접속한다. 주소 뒤 ?Name= 이 내 닉네임 (방장 쪽 엔진이 받아서 내 PlayerState 이름으로 넣음)
+	// IP가 틀리면 한참(접속 제한 시간) 기다린 뒤 기본 맵으로 돌아온다.
+	PC->ClientTravel(FString::Printf(TEXT("%s?Name=%s"), *Ip, *Nickname), ETravelType::TRAVEL_Absolute);
+}
+
+void UQuitMainMenuWidget::QuitGame()
+{
+	UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
+}
+
+void UQuitMainMenuWidget::HandleHostClicked()
+{
+	HostGame();
+}
+
+void UQuitMainMenuWidget::HandleJoinClicked()
+{
+	JoinGame();
+}
+
+void UQuitMainMenuWidget::HandleQuitClicked()
+{
+	QuitGame();
+}
+
+void UQuitMainMenuWidget::HandleNicknameChanged(const FText& Text)
+{
+	// 글자 수를 넘으면 바로 알려 준다. 줄이면 안내가 사라진다.
+	if (Text.ToString().TrimStartAndEnd().Len() > MaxNicknameLength)
+	{
+		ShowMessage(FText::Format(TooLongMessage, MaxNicknameLength));
+	}
+	else
+	{
+		ShowMessage(FText::GetEmpty());
+	}
+}
+
+void UQuitMainMenuWidget::HandleIpCommitted(const FText& Text, ETextCommit::Type CommitMethod)
+{
+	// 칸을 클릭해서 빠져나간 것 말고, Enter를 쳤을 때만 참가한다.
+	if (CommitMethod == ETextCommit::OnEnter)
+	{
+		JoinGame();
+	}
+}
+
+FString UQuitMainMenuWidget::GetValidNickname()
+{
+	// 앞뒤 띄어쓰기는 지우고 본다.
+	const FString Nickname = NicknameBox ? NicknameBox->GetText().ToString().TrimStartAndEnd() : FString();
+
+	if (Nickname.IsEmpty())
+	{
+		ShowMessage(EmptyNicknameMessage);
+		return FString();
+	}
+	if (Nickname.Len() > MaxNicknameLength)
+	{
+		ShowMessage(FText::Format(TooLongMessage, MaxNicknameLength));
+		return FString();
+	}
+	if (HasForbiddenChar(Nickname, MainMenuNicknameForbidden))
+	{
+		ShowMessage(BadNicknameMessage);
+		return FString();
+	}
+	return Nickname;
+}
+
+void UQuitMainMenuWidget::RememberNickname(const FString& Nickname) const
+{
+	// 메뉴 위젯은 맵이 바뀌면 사라지지만 GameInstance는 남는다. 그래서 GameInstance에 붙은 서브시스템에 넣어 둔다.
+	// 맵이 열리면 HUD 매니저(AQuitHUD)가 꺼내서 서버에 이름을 바꿔 달라고 한다.
+	if (UGameInstance* GameInstance = GetGameInstance())
+	{
+		if (UQuitNicknameSubsystem* NicknameSubsystem = GameInstance->GetSubsystem<UQuitNicknameSubsystem>())
+		{
+			NicknameSubsystem->SetNickname(Nickname);
+		}
+	}
+}
+
+bool UQuitMainMenuWidget::HasForbiddenChar(const FString& Text, const TCHAR* Forbidden)
+{
+	for (const TCHAR Char : Text)
+	{
+		// 띄어쓰기(가운데 띄어쓰기 포함)는 주소를 끊어서 안 된다.
+		if (FChar::IsWhitespace(Char))
+		{
+			return true;
+		}
+		for (const TCHAR* Bad = Forbidden; *Bad; ++Bad)
+		{
+			if (Char == *Bad)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void UQuitMainMenuWidget::ShowMessage(const FText& Message)
+{
+	if (!MessageText)
+	{
+		return;
+	}
+
+	MessageText->SetText(Message);
+	// 비었을 때 Collapsed로 하면 카드 높이가 바뀌어서 버튼이 움직인다. Hidden은 자리는 남기고 안 보이게만 한다.
+	MessageText->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Hidden : ESlateVisibility::HitTestInvisible);
+}
+
+void UQuitMainMenuWidget::SaveLastInput(const FString& Nickname, const FString& Ip) const
+{
+	if (!GConfig)
+	{
+		return;
+	}
+
+	GConfig->SetString(MainMenuConfigSection, TEXT("Nickname"), *Nickname, GGameUserSettingsIni);
+	GConfig->SetString(MainMenuConfigSection, TEXT("ServerIp"), *Ip, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);   // 바로 파일에 쓴다. (맵을 옮기거나 게임이 꺼져도 남게)
+}
+
+void UQuitMainMenuWidget::LoadLastInput()
+{
+	if (!GConfig)
+	{
+		return;
+	}
+
+	FString Nickname;
+	if (NicknameBox && GConfig->GetString(MainMenuConfigSection, TEXT("Nickname"), Nickname, GGameUserSettingsIni))
+	{
+		NicknameBox->SetText(FText::FromString(Nickname));
+	}
+
+	FString Ip;
+	if (IpBox && GConfig->GetString(MainMenuConfigSection, TEXT("ServerIp"), Ip, GGameUserSettingsIni))
+	{
+		IpBox->SetText(FText::FromString(Ip));
+	}
+}
