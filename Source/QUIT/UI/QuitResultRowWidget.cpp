@@ -47,18 +47,23 @@ void UQuitResultRowWidget::SetEntry(const FQuitResultEntry& Entry, bool bLastRow
 	}
 	SetShown(MeBadge, Entry.bIsMe);
 
-	// 결과 알약: 퇴사(연초록 + 문 아이콘) / 야근(연회색 + 달 아이콘)
+	// 결과 알약: 퇴사(연초록 + 문 아이콘) / 야근(연회색 + 달 아이콘) / 출장 중(결과가 나온 뒤 나간 사람, 아이콘 없음)
+	// 퇴사에 성공한 사람은 나갔어도 "퇴사"로 보여 준다. (퇴사하고 회사를 나간 거라 자연스러움)
+	const bool bShowLeft = Entry.bLeft && !Entry.bQuit;
 	if (ResultPill)
 	{
-		ResultPill->SetBrushColor(Entry.bQuit ? QuitPillColor : StayPillColor);
+		ResultPill->SetBrushColor(Entry.bQuit ? QuitPillColor : (bShowLeft ? LeftPillColor : StayPillColor));
 	}
 	if (ResultText)
 	{
-		ResultText->SetText(Entry.bQuit ? QuitLabel : StayLabel);
-		ResultText->SetColorAndOpacity(FSlateColor(Entry.bQuit ? QuitTextColor : StayTextColor));
+		ResultText->SetText(Entry.bQuit ? QuitLabel : (bShowLeft ? LeftLabel : StayLabel));
+		ResultText->SetColorAndOpacity(FSlateColor(Entry.bQuit ? QuitTextColor : (bShowLeft ? LeftTextColor : StayTextColor)));
 	}
 	SetShown(QuitIcon, Entry.bQuit);
-	SetShown(StayIcon, !Entry.bQuit);
+	SetShown(StayIcon, !Entry.bQuit && !bShowLeft);
+
+	// 나간 사람 줄은 흐리게. 줄 위젯을 다시 쓰니까(Reset → CreateEntry) 안 나간 사람 줄은 1로 되돌린다.
+	SetRenderOpacity(bShowLeft ? LeftRowOpacity : 1.f);
 
 	// 분노 게이지: 막대 길이 = 게이지 / 100
 	if (AngerBar)

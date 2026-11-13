@@ -339,13 +339,22 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 
 		FQuitResultEntry Entry;
 
-		// 이름: 아직 방에 있으면 HUD 다른 칸과 같은 이름. 이미 나갔으면 서버가 결과에 적어 둔 이름
-		Entry.PlayerName = PlayerState ? GetDisplayName(GameState, PlayerState) : FText::FromString(PlayerResult.player_name);
+		// 결과가 나온 뒤 방을 나간 사람: PlayerState가 없다. → 결과 칸 "출장 중", 줄을 흐리게 (성은님 요청)
+		Entry.bLeft = (PlayerState == nullptr);
+
+		// 이름: 서버가 결과를 만들 때 적어 둔 이름(FQTPlayerResult::player_name)을 쓴다. (성은님 요청)
+		// 결과를 띄우는 순간 그 사람이 나가 있어도 이름이 남아 있다. 혹시 비어 있으면 아직 방에 있는 사람은 HUD와 같은 이름, 나간 사람은 "회사원"
+		Entry.PlayerName = FText::FromString(PlayerResult.player_name);
+		if (Entry.PlayerName.IsEmpty())
+		{
+			Entry.PlayerName = PlayerState ? GetDisplayName(GameState, PlayerState) : FText::FromString(TEXT("회사원"));
+		}
 		Entry.Rank = (PlayerResult.rank > 0) ? PlayerResult.rank : Index + 1;
 
-		// 자리 번호 · 색: 사원증 · 순위 칸 · 명찰과 같은 규칙. 이미 나간 사람은 자리를 몰라서 순위 번호로 대신한다.
-		Entry.SeatNumber = PlayerState ? GetSeatNumber(GameState, PlayerState) : FMath::Clamp(Entry.Rank, 1, 4);
-		Entry.SeatColor = GetSeatColor(Entry.SeatNumber);
+		// 자리 번호 · 색: 아직 방에 있으면 사원증 · 순위 칸 · 명찰과 같은 규칙.
+		// 나간 사람은 자리를 몰라서 0(사원증 카드에 "출장 중") + 회색 #B9B2A4
+		Entry.SeatNumber = PlayerState ? GetSeatNumber(GameState, PlayerState) : 0;
+		Entry.SeatColor = PlayerState ? GetSeatColor(Entry.SeatNumber) : FLinearColor(FColor(185, 178, 164));
 
 		Entry.bIsMe = (MyPlayerState && PlayerResult.player_id == MyPlayerState->GetPlayerId());
 

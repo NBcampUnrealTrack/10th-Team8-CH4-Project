@@ -220,6 +220,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText SeatFormat = FText::FromString(TEXT("{0}번 자리"));
 
+	/** 사원증 카드 자리 칸: 1등이 결과가 나온 뒤 방을 나가서 자리를 모를 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText LeftSeatText = FText::FromString(TEXT("출장 중"));
+
 	/** 사원증 카드 순위 꼬리표. {0} = 순위 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText RankFormat = FText::FromString(TEXT("{0}등"));
