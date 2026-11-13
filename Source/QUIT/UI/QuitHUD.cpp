@@ -5,8 +5,10 @@
 #include "FrameWork/QTGameState.h"
 #include "FrameWork/QTPlayerState.h"
 #include "Character/QUITCharacter.h"          // 명찰 스턴 표시에 IsStunned를 쓰려고 (캐릭터 파트)
+#include "Item/ItemDefinition.h"              // 인벤토리 칸에 아이템 아이콘 · 이름을 넣으려고 (아이템 파트)
 #include "Blueprint/UserWidget.h"
 #include "Components/Widget.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -168,6 +170,7 @@ void AQuitHUD::RefreshFromGame()
 
 	RefreshPlayers(GameState, MyPlayerState);
 	RefreshLetter(GameState, MyPlayerState);
+	RefreshInventory(MyPlayerState);
 
 	// 처음 한 번 다 읽은 뒤부터 로그를 남긴다.
 	bSnapshotReady = true;
@@ -513,6 +516,47 @@ UQuitNameplateComponent* AQuitHUD::FindOrAddNameplate(APawn* Pawn) const
 	// 게임 중에 만든 컴포넌트는 등록해야 동작한다. 등록하면 바로 시작(BeginPlay)하면서 명찰 위젯을 만든다.
 	Nameplate->RegisterComponent();
 	return Nameplate;
+}
+
+void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)
+{
+	// 아이템 칸은 서버가 바꾸고 클라이언트로 복제된다. (줍기 · Q 사용 · G 버리기)
+	// 바뀌었다는 이벤트가 따로 없어서 다른 값들처럼 0.1초마다 읽고, 바뀐 칸만 다시 채운다.
+	const UItemDefinition* GeneralItem = MyPlayerState->get_general_item();
+	if (GeneralItem != LastGeneralItem.Get())
+	{
+		LastGeneralItem = GeneralItem;
+		FillInventorySlot(0, GeneralItem, false);
+	}
+
+	const UItemDefinition* MissionItem = MyPlayerState->get_mission_item();
+	if (MissionItem != LastMissionItem.Get())
+	{
+		LastMissionItem = MissionItem;
+		FillInventorySlot(1, MissionItem, true);
+	}
+}
+
+void AQuitHUD::FillInventorySlot(int32 SlotIndex, const UItemDefinition* Item, bool bIsMissionItem)
+{
+	// 아이템을 다 썼거나 버렸으면 칸을 비운다.
+	if (!Item)
+	{
+		HUDWidget->ClearInventorySlot(SlotIndex);
+		return;
+	}
+
+	// Icon은 Soft 참조라서 아직 메모리에 안 올라왔을 수 있다. 그러면 여기서 바로 불러온다.
+	// 128px 그림 한 장이라 기다림이 거의 없고, 아이템이 바뀔 때만 불려서 매번 불러오지 않는다.
+	UTexture2D* Icon = Item->Icon.LoadSynchronous();
+	if (!Icon)
+	{
+		// DA에 아이콘을 안 넣었으면 대신 그림을 보여 준다. 칸에 None을 넣으면 빈 칸이 돼서 들고 있는지 모르게 된다.
+		UE_LOG(LogTemp, Warning, TEXT("AQuitHUD: %s has no Icon. Showing MissingItemIcon instead."), *Item->GetName());
+		Icon = MissingItemIcon;
+	}
+
+	HUDWidget->SetInventorySlot(SlotIndex, Icon, Item->DisplayName, bIsMissionItem);
 }
 
 void AQuitHUD::AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message)

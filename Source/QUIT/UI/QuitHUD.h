@@ -13,6 +13,8 @@ class UQuitHUDWidget;
 class UQuitNameplateComponent;
 class UQuitNameplateWidget;
 class UWidget;
+class UTexture2D;
+class UItemDefinition;
 class APawn;
 class APlayerState;
 class AQTGameState;
@@ -25,7 +27,7 @@ class AQTPlayerState;
   - HUD는 로컬 플레이어(이 컴퓨터에서 조작하는 플레이어)에게만 생긴다.
 	리슨 서버의 방장 컴퓨터에도 HUD는 방장 것 하나뿐이다.
   - 게임 값(AQTGameState · AQTPlayerState)을 0.1초마다 읽어서, 바뀐 것만 HUD 위젯에 넣는다.
-	남은 시간 · 지금 층 · 분노 게이지 · 순위 · 사원증 · 사직서 상태 · 게임 로그
+	남은 시간 · 지금 층 · 분노 게이지 · 순위 · 사원증 · 사직서 상태 · 게임 로그 · 인벤토리
   - 이벤트를 기다리지 않고 직접 읽는 이유: 클라이언트는 값이 복제되는 순서가 매번 달라서
 	접속 직후나 GameState가 늦게 오면 이벤트를 놓칠 수 있다. 복제된 값은 언제 읽어도 최신이라 놓칠 일이 없다.
   - 메신저 창이 열려 있는 동안 부장(BossTag 태그가 붙은 액터)과의 거리를 보고,
@@ -33,6 +35,8 @@ class AQTPlayerState;
   - 모든 회사원 캐릭터 머리 위 명찰에 이름 · 자리 색 · 사직서 · 스턴을 넣는다. (0.1초마다, 바뀐 것만 다시 칠함)
 	캐릭터에 명찰 컴포넌트가 없으면 이 컴퓨터에서만 보이는 명찰을 HUD가 직접 붙인다. → 캐릭터 BP를 고치지 않아도 된다.
 	(내 캐릭터 명찰은 명찰 컴포넌트가 숨긴다. 내 정보는 사원증에 있어서)
+  - 내 인벤토리 두 칸에 들고 있는 아이템의 아이콘 · 이름을 넣는다. (0번 칸 = 일반 아이템: Q 사용 · G 버리기, 1번 칸 = 미션 아이템)
+	아이콘 · 이름은 아이템 DA(UItemDefinition)의 Icon · DisplayName을 쓴다. 아이템이 바뀐 칸만 다시 채운다.
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -125,6 +129,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Nameplate")
 	float NameplateHeight = 120.f;
 
+	/** 아이템 DA의 Icon이 비어 있을 때 인벤토리 칸에 대신 보여 줄 그림. BP_QuitHUD에서 Icon_Unknown을 넣는다.
+	 *  비워 두면 아이콘 없는 아이템을 주웠을 때 칸이 빈 것처럼 보인다. (들고 있는데 안 보이면 Q를 눌러야 하는지 모름) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Inventory")
+	TObjectPtr<UTexture2D> MissingItemIcon;
+
 private:
 	/** 게임 값을 읽어서 바뀐 것만 HUD에 넣는다. RefreshInterval마다 불린다. */
 	void RefreshFromGame();
@@ -149,6 +158,12 @@ private:
 
 	/** 캐릭터의 명찰 컴포넌트. 없으면 이 컴퓨터에서만 보이는 명찰을 붙여서 돌려준다. (NameplateWidgetClass가 비어 있으면 붙이지 않음) */
 	UQuitNameplateComponent* FindOrAddNameplate(APawn* Pawn) const;
+
+	/** 내 인벤토리 두 칸. 들고 있는 아이템이 바뀐 칸만 다시 채운다. (줍기 · Q 사용 · G 버리기) */
+	void RefreshInventory(const AQTPlayerState* MyPlayerState);
+
+	/** 인벤토리 칸 하나에 아이템의 아이콘 · 이름을 넣는다. Item이 nullptr이면 칸을 비운다. */
+	void FillInventorySlot(int32 SlotIndex, const UItemDefinition* Item, bool bIsMissionItem);
 
 	/** 게임 로그 한 줄. 처음 한 번 다 읽기 전에는 남기지 않는다. (접속하자마자 지난 일이 쏟아지지 않게) */
 	void AddGameLog(EQuitLogType Type, const FText& PlayerName, const FText& Message);
@@ -215,6 +230,11 @@ private:
 
 	/** 들고 있던 사람이 마지막으로 있던 층. 떨어뜨렸을 때 몇 층에 떨어졌는지 보여 주려고 */
 	int32 LastHolderFloor = INDEX_NONE;
+
+	/** 지난번 인벤토리 칸에 넣은 아이템 (General = 0번 칸, Mission = 1번 칸)
+	 *  아이템 DA는 에셋이라 HUD가 붙잡아 둘 필요가 없어서 약한 포인터로 무엇이었는지만 기억한다. */
+	TWeakObjectPtr<const UItemDefinition> LastGeneralItem;
+	TWeakObjectPtr<const UItemDefinition> LastMissionItem;
 
 	/** 찾아 둔 부장. 아직 못 찾았거나 없어지면 다음에 다시 찾는다. */
 	TWeakObjectPtr<AActor> BossActor;

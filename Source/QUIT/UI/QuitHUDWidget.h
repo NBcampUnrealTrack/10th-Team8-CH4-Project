@@ -9,6 +9,7 @@
 #include "UI/QuitInteractPromptWidget.h"    // EQuitPromptKind를 쓰려고
 #include "UI/QuitElevatorWidget.h"          // FOnQuitFloorSelected를 쓰려고
 #include "UI/QuitMessengerWidget.h"         // FOnQuitMessengerCancelled를 쓰려고
+#include "UI/QuitResultWidget.h"            // FQuitResultInfo · FOnQuitResultButtonClicked를 쓰려고
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -46,6 +47,8 @@ class AQuitHUD;
  *   수다 진행 "수다 ●●○ 2 / 3 · 끝까지 하면 +10"은 SetMessengerProgress로 바꾼다.
  *   부장이 가까이 오면 창에 경고 띠 "부장 접근 중 · 6m"를 띄운다(ShowMessengerBossWarning). 보통은 HUD 매니저가 거리를 보고 저절로 부른다.
  *   창이 열린 채로 스턴에 걸리면(ShowMyStun) 창이 닫히고, Esc로 닫았을 때처럼 OnMessengerCancelled로 알린다.
+ * - 경기가 끝나면 결과 화면을 띄운다(ShowResult). 화면 전체를 덮고, 열려 있던 엘리베이터 · 메신저 창과 상호작용 안내는 닫는다.
+ *   떠 있는 동안 키보드 · 마우스는 결과 화면만 받는다. 나가기 · 로비로 돌아가기 버튼은 OnResultLeaveClicked · OnResultLobbyClicked로 알린다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -93,7 +96,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRanking(const TArray<FQuitRankingEntry>& Entries);
 
-	/** 인벤토리 칸에 아이템을 넣는다. (SlotIndex 0 = 큰 칸: Q 사용 · G 버리기, 1 = 작은 칸: 다음 아이템) */
+	/** 인벤토리 칸에 아이템을 넣는다. (SlotIndex 0 = 큰 칸: Q 사용 · G 버리기, 1 = 작은 칸: 미션 아이템) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetInventorySlot(int32 SlotIndex, UTexture2D* Icon, const FText& ItemName, bool bIsMissionItem);
 
@@ -256,6 +259,30 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideMessengerBossWarning();
 
+	/** 결과 화면에서 "나가기"를 누르면 방송된다. 방을 나가서 메인 메뉴로 가는 건 받는 쪽(게임 쪽)이 한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitResultButtonClicked OnResultLeaveClicked;
+
+	/** 결과 화면에서 "로비로 돌아가기"를 누르면 방송된다. 로비로 옮기는 건 받는 쪽(게임 쪽)이 한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitResultButtonClicked OnResultLobbyClicked;
+
+	/** 경기 결과 화면을 띄운다. (경기가 끝났을 때)
+	 *  화면 전체를 덮고, 커서가 보이고, 키보드 · 마우스는 결과 화면만 받는다. → 캐릭터가 못 움직인다.
+	 *  열려 있던 엘리베이터 · 메신저 창과 상호작용 안내는 닫는다. 메신저는 미션 취소를 알리지 않는다. (경기가 끝나서)
+	 *  테스트할 때는 Info 핀에 Make Preview Result(시안의 4명)를 연결하면 된다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowResult(const FQuitResultInfo& Info);
+
+	/** 결과 화면을 닫고 게임 조작으로 돌아간다.
+	 *  보통은 로비로 이동하면서 맵이 바뀌어 저절로 사라지니 부를 일이 거의 없다. (테스트용) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideResult();
+
+	/** 결과 화면이 떠 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsResultShown() const;
+
 protected:
 	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택을 연결한다. */
 	virtual void NativeOnInitialized() override;
@@ -327,9 +354,14 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitMessengerWidget> MessengerWidget;
 
-	/** 엘리베이터 이동 연출(화면 어두워짐 + 도착 층 카드). 화면 전체를 덮고 맨 위에 둔다. (WBP_HUD 안 이름: ElevatorTransition) */
+	/** 엘리베이터 이동 연출(화면 어두워짐 + 도착 층 카드). 화면 전체를 덮는다. (WBP_HUD 안 이름: ElevatorTransition) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitElevatorTransitionWidget> ElevatorTransition;
+
+	/** 경기 결과 화면. 평소엔 숨어 있다. 화면 전체를 덮고, 모든 칸보다 위(Hierarchy 맨 아래)에 둔다. (WBP_HUD 안 이름: ResultWidget)
+	 *  Optional: 아직 안 넣었어도 WBP_HUD가 컴파일된다. (결과 화면을 만드는 중에 합치기를 해도 HUD가 안 깨지게) 없으면 ShowResult가 아무것도 안 한다. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UQuitResultWidget> ResultWidget;
 
 	/** 사직서 배너 제목 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
@@ -373,6 +405,14 @@ private:
 	/** 메신저 창에서 답장을 골랐을 때: 그대로 OnMessengerReplySelected로 알린다. */
 	UFUNCTION()
 	void HandleMessengerReplySelected(int32 ReplyIndex);
+
+	/** 결과 화면에서 "나가기"를 눌렀을 때: 그대로 OnResultLeaveClicked로 알린다. */
+	UFUNCTION()
+	void HandleResultLeaveClicked();
+
+	/** 결과 화면에서 "로비로 돌아가기"를 눌렀을 때: 그대로 OnResultLobbyClicked로 알린다. */
+	UFUNCTION()
+	void HandleResultLobbyClicked();
 
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);

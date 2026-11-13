@@ -56,6 +56,13 @@ void UQuitHUDWidget::NativeOnInitialized()
 		// 메신저 창에서 답장을 고르면 HandleMessengerReplySelected가 불리게 연결한다.
 		MessengerWidget->OnReplySelected.AddDynamic(this, &UQuitHUDWidget::HandleMessengerReplySelected);
 	}
+
+	// 결과 화면의 나가기 · 로비로 돌아가기 버튼이 눌리면 HandleResult…Clicked가 불리게 연결한다.
+	if (ResultWidget)
+	{
+		ResultWidget->OnLeaveClicked.AddDynamic(this, &UQuitHUDWidget::HandleResultLeaveClicked);
+		ResultWidget->OnLobbyClicked.AddDynamic(this, &UQuitHUDWidget::HandleResultLobbyClicked);
+	}
 }
 
 void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
@@ -524,6 +531,46 @@ void UQuitHUDWidget::HideMessengerBossWarning()
 	}
 }
 
+void UQuitHUDWidget::ShowResult(const FQuitResultInfo& Info)
+{
+	if (!ResultWidget)
+	{
+		return;
+	}
+
+	// 경기가 끝났으니 하던 일을 정리한다. 열려 있던 창 · 안내가 결과 화면 뒤에 남지 않게 닫는다.
+	// 메신저는 Cancel이 아니라 Close로 닫는다. → 미션 취소(OnMessengerCancelled)를 알리지 않는다. 경기가 끝나서 취소할 미션이 없다.
+	CloseElevatorPanel();
+	CloseMessenger();
+	HideInteractPrompt();
+
+	ResultWidget->ShowResult(Info);
+
+	// 결과 화면이 떠 있는 동안 키보드 · 마우스는 결과 화면만 받는다. → 캐릭터가 멈추고, 커서로 버튼을 누른다.
+	// 메신저와 같은 UI Only 모드. (엘리베이터 창처럼 게임 조작이 같이 되면 결과 화면 뒤에서 캐릭터가 움직인다)
+	if (AQuitHUD* QuitHUD = GetQuitHUD())
+	{
+		QuitHUD->SetUIOnlyInputMode(ResultWidget);
+	}
+}
+
+void UQuitHUDWidget::HideResult()
+{
+	// 이미 닫혀 있으면 아무것도 안 한다. (다른 창이 커서를 쓰고 있을 수 있어서 커서도 건드리지 않음)
+	if (!ResultWidget || !ResultWidget->IsShown())
+	{
+		return;
+	}
+
+	ResultWidget->HideResult();
+	SetCursorMode(false);
+}
+
+bool UQuitHUDWidget::IsResultShown() const
+{
+	return ResultWidget && ResultWidget->IsShown();
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
 	// 고르면 창은 닫고(커서도 숨김)
@@ -582,6 +629,17 @@ void UQuitHUDWidget::HandleMessengerReplySelected(int32 ReplyIndex)
 {
 	// 고른 답장은 메신저 창이 이미 내 말풍선으로 붙였다. 여기서는 몇 번인지 밖(미션 쪽)에 알리기만 한다.
 	OnMessengerReplySelected.Broadcast(ReplyIndex);
+}
+
+void UQuitHUDWidget::HandleResultLeaveClicked()
+{
+	// 화면은 그대로 두고 밖(게임 쪽)에 알리기만 한다. 방을 나가면 맵이 바뀌면서 화면도 같이 사라진다.
+	OnResultLeaveClicked.Broadcast();
+}
+
+void UQuitHUDWidget::HandleResultLobbyClicked()
+{
+	OnResultLobbyClicked.Broadcast();
 }
 
 void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)
