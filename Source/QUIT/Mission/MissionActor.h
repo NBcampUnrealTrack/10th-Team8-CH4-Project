@@ -110,7 +110,7 @@ public:
 	bool bRequiresItem = false;
 
 	/** 미션 수행에 필요한 아이템 ID */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Mission|Item")
 	FName requiredItemId = NAME_None;
 
 	/**플레이어가 미션에 상호작용할 수 있는 범위*/
@@ -122,6 +122,16 @@ public:
 
 	/** 현재 로컬 화면에 아이템 잠금 안내가 표시 중인지 기록 */
 	bool bLockedPromptVisible = false;
+
+	/** 서버 기준 쿨타임 종료 시각 */
+	UPROPERTY(Replicated)
+	float cooldownEndServerTime = 0.0f;
+
+	/** 클라이언트 쿨타임 UI 갱신 타이머 */
+	FTimerHandle cooldownUIUpdateTimerHandle;
+
+	/** 쿨타임 남은 시간 UI 갱신 */
+	void updateCooldownPromptUI();
 
 
 	//함수 ------------------------

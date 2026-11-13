@@ -149,46 +149,19 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 		return;
 	}
 
-	// 아이템이 필요한 미션은 소모 성공 여부 확인
+	// 아이템 필요 미션은 보유 여부만 검사
 	if (bRequiresItem)
 	{
-		AQTGameMode* gameMode =
-			GetWorld()->GetAuthGameMode<AQTGameMode>();
+		const AQTPlayerState* qtPlayerState =
+			Cast<AQTPlayerState>(playerState);
 
-		if (!IsValid(gameMode) ||
-			!gameMode->report_mission_item_completed(playerState, requiredItemId))
+		if (!qtPlayerState ||
+			!qtPlayerState->has_mission_item(requiredItemId))
 		{
 			UE_LOG(LogTemp, Warning,
-				TEXT("미션 아이템 소모 실패!"));
-
-			// 소모 실패 시 기존 미션 취소 처리
-			if (missionType == EMissionType::Hold ||
-				missionType == EMissionType::Mash ||
-				missionType == EMissionType::Messenger)
-			{
-				cancelMission(playerState);
-			}
-			else
-			{
-				isMissionStarted = false;
-				currentMissionPlayer.Reset();
-			}
-
+				TEXT("필요한 미션 아이템이 없습니다!"));
 			return;
 		}
-
-		// 아이템 소모 성공! 필요한 아이템 안내 표시
-		const FText lockedHint = requiredItemId.IsNone()
-			? FText::FromString(TEXT("미션용 아이템 필요"))
-			: FText::FromString(
-				requiredItemId.ToString() + TEXT(" 필요")
-			);
-
-		multicastShowLockedMissionPrompt(
-			playerState,
-			missionName,
-			lockedHint
-		);
 	}
 
 	if (isMissionStarted == false && isOnCooldown == false)
@@ -677,6 +650,17 @@ void AMissionActor::completeMission()//	미션 완료 함수
 
 			return;
 		}
+
+		// 아이템 소모 성공 후 잠금 안내 복구
+		const FText lockedHint = FText::FromString(
+			requiredItemId.ToString() + TEXT(" 필요")
+		);
+
+		multicastShowLockedMissionPrompt(
+			playerState,
+			missionName,
+			lockedHint
+		);
 	}
 
 	//남아있는 hold 타이머 정리
@@ -742,6 +726,15 @@ void AMissionActor::completeMission()//	미션 완료 함수
 			return;
 		}
 
+		// 서버 기준 쿨타임 종료 시각 설정
+		const AGameStateBase* gameState = GetWorld()->GetGameState();
+
+		if (IsValid(gameState))
+		{
+			cooldownEndServerTime =
+				gameState->GetServerWorldTimeSeconds() + cooldownTime;
+		}
+
 		//쿨타임 시작
 		isOnCooldown = true;
 		onRepCooldown();
@@ -765,6 +758,7 @@ void AMissionActor::endCooldown()//	쿨타임 종료 함수
 	}
 
 	isOnCooldown = false;
+	onRepCooldown();
 	UE_LOG(LogTemp, Log, TEXT("쿨타임 종료!"));
 }
 
@@ -788,6 +782,9 @@ void AMissionActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(AMissionActor, mashDecayDelay);
 	DOREPLIFETIME(AMissionActor, mashDecayInterval);
 	DOREPLIFETIME(AMissionActor, bRequiresItem);
+	DOREPLIFETIME(AMissionActor, cooldownEndServerTime);
+
+	DOREPLIFETIME(AMissionActor, requiredItemId);
 }
 
 void AMissionActor::cancelMission(APlayerState* playerState)
@@ -1021,6 +1018,11 @@ void AMissionActor::onInteractionBeginOverlap(
 						FText::GetEmpty()
 					);
 
+					if (character->IsLocallyControlled() && isOnCooldown)
+					{
+						onRepCooldown();
+					}
+
 					// Mash 미션은 실제 수행자에게만 진행 횟수 표시
 					if (missionType == EMissionType::Mash)
 					{
@@ -1058,8 +1060,8 @@ void AMissionActor::onInteractionBeginOverlap(
 	{
 		return;
 	}
-	// 아이템 필요 미션인지 확인
-	if (bRequiresItem && !isOnCooldown)
+	// 쿨타임 중에도 아이템 보유 여부 확인
+	if (bRequiresItem)
 	{
 		// 범위에 들어온 플레이어의 PlayerState
 		const AQTPlayerState* qtPlayerState =
@@ -1135,6 +1137,7 @@ void AMissionActor::onInteractionEndOverlap(
 		// 미션 범위를 벗어났으므로 잠금 UI 상태 초기화
 		bLockedPromptVisible = false;
 
+		GetWorldTimerManager().ClearTimer(cooldownUIUpdateTimerHandle);
 		GetWorldTimerManager().ClearTimer(holdUIUpdateTimerHandle);
 
 		APlayerController* playerController =
@@ -1361,37 +1364,30 @@ void AMissionActor::onInteractionEndOverlap(
 		cancelMission(playerState);
 	}
 
-void AMissionActor::onRepCooldown()
-{
-	UE_LOG(LogTemp, Warning,
-		TEXT("쿨타임 상태: %s"),
-		isOnCooldown ? TEXT("true") : TEXT("false"));
-
-	// 쿨타임에 들어간 미션은 상호작용 안내 숨기기
-	if (isOnCooldown)
+	void AMissionActor::onRepCooldown()
 	{
-		APlayerController* playerController =
-			GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+		UE_LOG(LogTemp, Warning,
+			TEXT("쿨타임 상태: %s"),
+			isOnCooldown ? TEXT("true") : TEXT("false"));
 
-		AQUITCharacter* character = IsValid(playerController)
-			? Cast<AQUITCharacter>(playerController->GetPawn())
-			: nullptr;
+		// 기존 UI 갱신 타이머 정리
+		GetWorldTimerManager().ClearTimer(cooldownUIUpdateTimerHandle);
 
-		// 내 캐릭터가 이 미션 범위 안에 있을 때만 숨기기
-		if (IsValid(character) &&
-			interactionSphere->IsOverlappingActor(character))
+		if (isOnCooldown)
 		{
-			if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
-			{
-				// 잠금 안내가 표시 중이면 쿨타임에도 숨기지 않음
-				if (!bLockedPromptVisible)
-				{
-					hudWidget->HideInteractPrompt();
-				}
-			}
+			// 0.2초마다 남은 시간 갱신
+			GetWorldTimerManager().SetTimer(
+				cooldownUIUpdateTimerHandle,
+				this,
+				&AMissionActor::updateCooldownPromptUI,
+				0.2f,
+				true
+			);
 		}
+
+		// 쿨타임 시작 또는 종료 시 UI 즉시 갱신
+		updateCooldownPromptUI();
 	}
-}
 
 
 /** 미션 시작 상태가 변경됐을 때 UI 갱신 */
@@ -1483,7 +1479,8 @@ void AMissionActor::onRepMashPressCount()
 /** Hold 미션의 경과 시간을 계산하여 UI 진행도 갱신 */
 void AMissionActor::updateHoldProgressUI()
 {
-	if (missionType != EMissionType::Hold)
+	// Hold 미션을 실제로 진행 중일 때만 진행도 갱신
+	if (missionType != EMissionType::Hold || !isMissionStarted)
 	{
 		return;
 	}
@@ -1605,10 +1602,110 @@ void AMissionActor::multicastShowLockedMissionPrompt_Implementation(
 		lockedHint
 	);
 
-	// 해당 플레이어에게만 아이템 필요 안내 표시
+	// 쿨타임 중이라면 아이템 필요 + 남은 시간 함께 표시
+	if (isOnCooldown)
+	{
+		updateCooldownPromptUI();
+	}
+}
+
+/** 로컬 플레이어의 쿨타임 안내 갱신 */
+void AMissionActor::updateCooldownPromptUI()
+{
+	if (!IsValid(interactionSphere))
+	{
+		return;
+	}
+
+	APlayerController* playerController =
+		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+	AQUITCharacter* character = IsValid(playerController)
+		? Cast<AQUITCharacter>(playerController->GetPawn())
+		: nullptr;
+
+	// 내 캐릭터가 범위 안에 있어야만 표시
+	if (!IsValid(character) ||
+		!character->IsLocallyControlled() ||
+		!interactionSphere->IsOverlappingActor(character))
+	{
+		return;
+	}
+
+	UQuitHUDWidget* hudWidget = getLocalHUDWidget();
+
+	if (!IsValid(hudWidget))
+	{
+		return;
+	}
+
+	if (isOnCooldown)
+	{
+		const AGameStateBase* gameState = GetWorld()->GetGameState();
+
+		if (!IsValid(gameState) || cooldownEndServerTime <= 0.0f)
+		{
+			return;
+		}
+
+		const float remainingTime = FMath::Max(
+			0.0f,
+			cooldownEndServerTime - gameState->GetServerWorldTimeSeconds()
+		);
+
+		const int32 remainingSeconds = FMath::CeilToInt(remainingTime);
+
+		FString hint = FString::Printf(
+			TEXT("쿨타임 %d초"),
+			remainingSeconds
+		);
+
+		// 아이템을 소모했다면 잠금 안내도 함께 유지
+		if (bRequiresItem && bLockedPromptVisible)
+		{
+			hint = FString::Printf(
+				TEXT("%s 필요 · 쿨타임 %d초"),
+				*requiredItemId.ToString(),
+				remainingSeconds
+			);
+		}
+
+		hudWidget->ShowInteractPrompt(
+			EQuitPromptKind::Locked,
+			missionName,
+			FText::FromString(hint)
+		);
+
+		return;
+	}
+
+	// 쿨타임 종료 후 아이템이 없다면 잠금 안내 유지
+	if (bRequiresItem && bLockedPromptVisible)
+	{
+		hudWidget->ShowInteractPrompt(
+			EQuitPromptKind::Locked,
+			missionName,
+			FText::FromString(requiredItemId.ToString() + TEXT(" 필요"))
+		);
+
+		return;
+	}
+
+	// 쿨타임 종료 후 일반 상호작용 안내 복구
+	EQuitPromptKind promptKind = EQuitPromptKind::Press;
+
+	if (missionType == EMissionType::Hold)
+	{
+		promptKind = EQuitPromptKind::Hold;
+	}
+	else if (missionType == EMissionType::Mash)
+	{
+		promptKind = EQuitPromptKind::Mash;
+	}
+
 	hudWidget->ShowInteractPrompt(
-		EQuitPromptKind::Locked,
-		displayMissionName,
-		lockedHint
+		promptKind,
+		missionName,
+		FText::GetEmpty()
 	);
 }
