@@ -149,16 +149,46 @@ void AMissionActor::startMission(APlayerState* playerState)//	미션 시작 함�
 		return;
 	}
 
-	// 아이템이 필요한 미션은 플레이어의 보유 여부를 확인
+	// 아이템이 필요한 미션은 소모 성공 여부 확인
 	if (bRequiresItem)
 	{
-		const AQTPlayerState* qtPlayerState = Cast<AQTPlayerState>(playerState);
+		AQTGameMode* gameMode =
+			GetWorld()->GetAuthGameMode<AQTGameMode>();
 
-		if (!qtPlayerState || !qtPlayerState->has_mission_item(requiredItemId))
+		if (!IsValid(gameMode) ||
+			!gameMode->report_mission_item_completed(playerState, requiredItemId))
 		{
-			UE_LOG(LogTemp, Warning, TEXT("필요한 미션 아이템이 없습니다!"));
+			UE_LOG(LogTemp, Warning,
+				TEXT("미션 아이템 소모 실패!"));
+
+			// 소모 실패 시 기존 미션 취소 처리
+			if (missionType == EMissionType::Hold ||
+				missionType == EMissionType::Mash ||
+				missionType == EMissionType::Messenger)
+			{
+				cancelMission(playerState);
+			}
+			else
+			{
+				isMissionStarted = false;
+				currentMissionPlayer.Reset();
+			}
+
 			return;
 		}
+
+		// 아이템 소모 성공! 필요한 아이템 안내 표시
+		const FText lockedHint = requiredItemId.IsNone()
+			? FText::FromString(TEXT("미션용 아이템 필요"))
+			: FText::FromString(
+				requiredItemId.ToString() + TEXT(" 필요")
+			);
+
+		multicastShowLockedMissionPrompt(
+			playerState,
+			missionName,
+			lockedHint
+		);
 	}
 
 	if (isMissionStarted == false && isOnCooldown == false)
@@ -1102,6 +1132,9 @@ void AMissionActor::onInteractionEndOverlap(
 	// 내 캐릭터가 범위를 벗어났다면 UI 숨기기
 	if (character->IsLocallyControlled())
 	{
+		// 미션 범위를 벗어났으므로 잠금 UI 상태 초기화
+		bLockedPromptVisible = false;
+
 		GetWorldTimerManager().ClearTimer(holdUIUpdateTimerHandle);
 
 		APlayerController* playerController =
@@ -1350,7 +1383,11 @@ void AMissionActor::onRepCooldown()
 		{
 			if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
 			{
-				hudWidget->HideInteractPrompt();
+				// 잠금 안내가 표시 중이면 쿨타임에도 숨기지 않음
+				if (!bLockedPromptVisible)
+				{
+					hudWidget->HideInteractPrompt();
+				}
 			}
 		}
 	}
@@ -1557,6 +1594,16 @@ void AMissionActor::multicastShowLockedMissionPrompt_Implementation(
 	{
 		return;
 	}
+
+	// 잠금 UI가 표시 중임을 기록
+	bLockedPromptVisible = true;
+
+	// 해당 플레이어에게만 아이템 필요 안내 표시
+	hudWidget->ShowInteractPrompt(
+		EQuitPromptKind::Locked,
+		displayMissionName,
+		lockedHint
+	);
 
 	// 해당 플레이어에게만 아이템 필요 안내 표시
 	hudWidget->ShowInteractPrompt(

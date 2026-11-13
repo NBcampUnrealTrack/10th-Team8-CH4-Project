@@ -120,6 +120,9 @@ public:
 	/** 메신저에서 현재 진행할 대화 단계 (0부터 시작) */
 	int32 messengerStepIndex = 0;
 
+	/** 현재 로컬 화면에 아이템 잠금 안내가 표시 중인지 기록 */
+	bool bLockedPromptVisible = false;
+
 
 	//함수 ------------------------
 
