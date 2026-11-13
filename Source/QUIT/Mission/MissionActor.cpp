@@ -619,6 +619,36 @@ void AMissionActor::completeMission()//	미션 완료 함수
 		return;
 	}
 
+	// 아이템 필요 미션은 소모에 성공해야 완료 처리
+	if (bRequiresItem)
+	{
+		AQTGameMode* gameMode =
+			GetWorld()->GetAuthGameMode<AQTGameMode>();
+
+		if (!IsValid(gameMode) ||
+			!gameMode->report_mission_item_completed(playerState, requiredItemId))
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("미션 아이템 소모 실패! 미션 완료 및 보상 지급 취소"));
+
+			// 진행형 미션은 기존 취소 함수로 상태 정리
+			if (missionType == EMissionType::Hold ||
+				missionType == EMissionType::Mash ||
+				missionType == EMissionType::Messenger)
+			{
+				cancelMission(playerState);
+			}
+			else
+			{
+				// Press, Special 미션 상태 초기화
+				isMissionStarted = false;
+				currentMissionPlayer.Reset();
+			}
+
+			return;
+		}
+	}
+
 	//남아있는 hold 타이머 정리
 	GetWorldTimerManager().ClearTimer(holdTimerHandle);
 
@@ -647,20 +677,6 @@ void AMissionActor::completeMission()//	미션 완료 함수
 
 		/**분노 게이지에 보상 점수 추가*/
 		playerState->auth_add_anger_gauge(rewardScore);
-
-		// ⭐ 기존 코드를 지우고 여기에 넣기!
-		if (bRequiresItem)
-		{
-			AQTGameMode* gameMode = GetWorld()->GetAuthGameMode<AQTGameMode>();
-
-			if (IsValid(gameMode))
-			{
-				gameMode->report_mission_item_completed(
-					playerState,
-					requiredItemId
-				);
-			}
-		}
 
 		/**미션 보상 받은 후 분노 게이지*/
 		const int32 afterGauge = playerState->get_anger_gauge();
