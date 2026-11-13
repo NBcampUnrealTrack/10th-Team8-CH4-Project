@@ -1,6 +1,8 @@
 ﻿#include "QTPlayerState.h"
 
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "QTGameInstance.h"
 #include "QTGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Item/ItemDefinition.h"
@@ -17,6 +19,140 @@ void AQTPlayerState::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(AQTPlayerState, quit_ready_time);
 	DOREPLIFETIME(AQTPlayerState, general_item);
 	DOREPLIFETIME(AQTPlayerState, mission_item);
+}
+
+void AQTPlayerState::submit_local_nickname(const FString& in_nickname)
+{
+	if (in_nickname.IsEmpty())
+	{
+		return;
+	}
+
+	/** 호스트는 자신의 PlayerState를 서버에서 바로 처리 **/
+	if (HasAuthority())
+	{
+		server_set_nickname_Implementation(in_nickname);
+		return;
+	}
+	/** 원격 클라이언트는 자신이 소유한 PlayerState로 서버에 요청 **/
+	server_set_nickname(in_nickname);
+
+}
+
+
+void AQTPlayerState::ClientInitialize(AController* in_controller)
+{
+	Super::ClientInitialize(in_controller);
+
+	/** 서버의 호스트 이름은 GameMode처리, 클라이언트 요청 **/
+	if (HasAuthority() || nickname_submission_sent || !IsValid(in_controller))
+	{
+		return;
+	}
+
+	APlayerController* player_controller =
+		Cast<APlayerController>(in_controller);
+
+	if (!IsValid(player_controller)
+		|| !player_controller->IsLocalController()
+		|| player_controller->GetPlayerState<AQTPlayerState>() != this)
+	{
+		return;
+	}
+
+	UQTGameInstance* qt_game_instance = GetWorld()
+		? GetWorld()->GetGameInstance<UQTGameInstance>()
+		: nullptr;
+
+	if (!IsValid(qt_game_instance))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 닉네임 전송 실패: QTGameInstance가 없음! 설정해주세요 !!"));
+		return;
+	}
+
+	const FString local_nickname = qt_game_instance->get_nickname();
+
+	if (local_nickname.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 닉네임 전송 실패 (비어있음.)"));
+		return;
+	}
+
+	nickname_submission_sent = true;
+	submit_local_nickname(local_nickname);
+
+	UE_LOG(LogTemp, Log,
+		TEXT("!! 닉네임 전송 요청: %s"),
+		*local_nickname);
+}
+
+void AQTPlayerState::server_set_nickname_Implementation(
+	const FString& in_nickname
+)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	/** 요청을 보낸 소유자의 PlayerState인지 확인함 **/
+	APlayerController* owner_controller =
+		Cast<APlayerController>(GetOwner());
+
+	if (!IsValid(owner_controller)
+		|| owner_controller->GetPlayerState<AQTPlayerState>() != this)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 닉네임 거부: PlayerState 소유자를 확인하지 못했습니다."));
+		return;
+	}
+
+	AQTGameState* qt_game_state = GetWorld()
+		? GetWorld()->GetGameState<AQTGameState>()
+		: nullptr;
+
+	if (!IsValid(qt_game_state)
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 변경 거부: 대기실이 아닙니다."));
+		return;
+	}
+
+	/** 접속 URL의 Name 옵션에서 문제가 될 문자와 공백을 제거함 **/
+	FString sanitized_nickname;
+	sanitized_nickname.Reserve(FMath::Min(in_nickname.Len(), 20));
+
+	for (int32 index = 0;
+		index < in_nickname.Len() && sanitized_nickname.Len() < 20;
+		++index)
+	{
+		const TCHAR character = in_nickname[index];
+
+		if (!FChar::IsWhitespace(character)
+			&& character != TEXT('?')
+			&& character != TEXT('='))
+		{
+			sanitized_nickname.AppendChar(character);
+		}
+	}
+
+	if (sanitized_nickname.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 닉네임 거부: 유효한 글자가 없습니다."));
+		return;
+	}
+
+	SetPlayerName(sanitized_nickname);
+	ForceNetUpdate();
+
+	UE_LOG(LogTemp, Log,
+		TEXT("!! 닉네임 반영. PlayerId: %d / 이름: %s"),
+		GetPlayerId(),
+		*sanitized_nickname);
 }
 
 void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
