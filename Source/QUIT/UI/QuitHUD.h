@@ -8,6 +8,7 @@
 #include "UI/QuitRankingRowWidget.h"        // FQuitRankingEntry를 쓰려고
 #include "UI/QuitGameLogRowWidget.h"        // EQuitLogType을 쓰려고
 #include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
+#include "UI/QuitLobbyWidget.h"             // FQuitLobbyInfo를 쓰려고
 #include "QuitHUD.generated.h"
 
 class UQuitHUDWidget;
@@ -24,6 +25,22 @@ class AMissionActor;
 class UMaterialInterface;
 class APostProcessVolume;
 class UWorld;
+
+/** 로비 소식용으로 HUD가 기억해 두는 참가자 한 명 (지난번에 본 이름 · 준비 상태 · 들어온 시각). 블루프린트에는 안 보인다. */
+struct FQuitLobbyMember
+{
+	/** 지난번에 본 이름. 나갔을 때 "○○ 님이 나갔어요"에 쓴다. (나간 뒤에는 PlayerState가 없어서) */
+	FText Name;
+
+	/** 지난번에 본 준비 상태. 바뀌면 "준비했어요" / "준비를 취소했어요" */
+	bool bReady = false;
+
+	/** 처음 본 시각(이 컴퓨터 시계). "들어왔어요"는 이 시각에서 조금 지난 뒤에 띄운다. */
+	double JoinTime = 0.0;
+
+	/** "들어왔어요"를 이미 띄웠는지 */
+	bool bJoinAnnounced = false;
+};
 
 /**
   QUIT의 HUD 매니저 (담당: UI 파트)
@@ -48,6 +65,9 @@ class UWorld;
   - 포스트잇 "오늘의 할 일"에 내가 있는 층의 미션을 넣는다. (열림 · 지금 가능(필요한 아이템을 듦) · 완료(쿨타임, 다시 열림까지 카운트다운))
   - 지금 E를 누르면 반응할 물건에 외곽선을 그린다. (근처에서 에임을 대면 켜짐, 내 화면에서만)
 	미션은 미션 쪽 E 판정과, 아이템 · 사직서는 캐릭터 줍기 판정과 같은 규칙으로 골라서 "외곽선이 켜진 물건 = E를 누르면 실행되는 것"이 되게 한다.
+  - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
+	들어옴 · 나감 · 준비를 로비 소식으로 한 줄씩 남긴다. 경기가 시작되면 로비를 닫는다.
+	준비 상태는 아직 서버 쪽 값이 없어서 IsPlayerReady · HandleLobbyReadyClicked 두 함수만 나중에 성은님 코드와 연결하면 된다.
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -186,6 +206,35 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Outline", meta = (ClampMin = "0", ClampMax = "1"))
 	float OutlineMissionLookDot = 0.9f;
 
+	/** 로비 최대 인원(카드 수). 인원 "3 / 4"의 4 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby", meta = (ClampMin = "1"))
+	int32 LobbyMaxPlayers = 4;
+
+	/** 누가 들어왔을 때 "들어왔어요" 소식을 띄우기까지 기다리는 시간(초).
+	 *  들어온 직후에는 이름이 온라인 서브시스템 이름("PC-…")이었다가 닉네임으로 바뀌어서, 바뀐 뒤의 이름으로 띄우려고 기다린다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby", meta = (ClampMin = "0"))
+	float LobbyJoinNoticeDelay = 1.f;
+
+	/** 로비를 처음 열 때 소식. {0} = 방 이름 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyWelcomeFormat = FText::FromString(TEXT("{0}에 들어왔어요 · 모두 준비하면 바로 시작해요"));
+
+	/** 누가 들어왔을 때 소식. {0} = 이름, {1} = 지금 인원, {2} = 최대 인원 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyJoinedFormat = FText::FromString(TEXT("{0} 님이 들어왔어요 · {1} / {2}"));
+
+	/** 누가 나갔을 때 소식. {0} = 이름, {1} = 지금 인원, {2} = 최대 인원 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyLeftFormat = FText::FromString(TEXT("{0} 님이 나갔어요 · {1} / {2}"));
+
+	/** 누가 준비했을 때 소식. {0} = 이름 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyReadyFormat = FText::FromString(TEXT("{0} 님이 준비했어요"));
+
+	/** 누가 준비를 취소했을 때 소식. {0} = 이름 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	FText LobbyUnreadyFormat = FText::FromString(TEXT("{0} 님이 준비를 취소했어요"));
+
 private:
 	/** 게임 값을 읽어서 바뀐 것만 HUD에 넣는다. RefreshInterval마다 불린다. */
 	void RefreshFromGame();
@@ -202,6 +251,29 @@ private:
 	/** 결과 화면에서 "나가기"를 눌렀을 때: 경기가 진짜 끝났으면 메인 메뉴 맵으로 간다. */
 	UFUNCTION()
 	void HandleResultLeaveClicked();
+
+	/** 경기 시작 전(대기 시간): 로비 화면을 띄우고 참가자 · 준비 상태를 넣는다. 바뀌었을 때만 다시 그린다.
+	 *  지난번과 비교해서 들어옴 · 나감 · 준비 소식도 여기서 남긴다. */
+	void RefreshLobby(const AQTGameState* GameState);
+
+	/** 로비를 닫을 때(경기 시작) 기억해 둔 로비 값 · 소식을 비운다. */
+	void ResetLobby();
+
+	/** 이 플레이어가 준비했는지.
+	 *  TODO(성은님 준비 상태): 지금은 서버 쪽 준비 값이 없어서 내 준비 버튼 상태(bLocalLobbyReady)만 내 카드에 보인다. */
+	bool IsPlayerReady(const APlayerState* PlayerState) const;
+
+	/** 로비 값 두 개가 같은지. 같으면 다시 그리지 않는다. */
+	static bool IsSameLobby(const FQuitLobbyInfo& A, const FQuitLobbyInfo& B);
+
+	/** 로비에서 "준비" / "준비 취소"를 눌렀을 때.
+	 *  TODO(성은님 준비 상태): 서버 RPC로 준비 값을 보내게 바꾼다. 지금은 내 화면에서만 바뀐다. */
+	UFUNCTION()
+	void HandleLobbyReadyClicked();
+
+	/** 로비에서 "나가기"를 눌렀을 때: 진짜 로비(경기 시작 전)면 메인 메뉴 맵으로 간다. */
+	UFUNCTION()
+	void HandleLobbyLeaveClicked();
 
 	/** 내 캐릭터가 있는 층 */
 	void RefreshMyFloor();
@@ -353,4 +425,16 @@ private:
 	/** 지금 외곽선을 켜 둔 미션 · 아이템(사직서). 대상이 바뀌면 이전 것을 끈다. */
 	TWeakObjectPtr<AActor> OutlinedMission;
 	TWeakObjectPtr<AActor> OutlinedPickup;
+
+	/** 지난번 로비 값. 바뀌었을 때만 다시 그린다. */
+	FQuitLobbyInfo LastLobbyInfo;
+
+	/** 로비 소식용: 플레이어(PlayerId)별로 지난번에 본 이름 · 준비 상태 · 들어온 시각 */
+	TMap<int32, FQuitLobbyMember> LobbyMembers;
+
+	/** 로비를 한 번이라도 열었는지. 열 때 이미 방에 있던 사람(나 포함)은 "들어왔어요"를 띄우지 않는다. */
+	bool bLobbyOpened = false;
+
+	/** 테스트용 내 준비 상태. 서버 쪽 준비 값이 생기기 전까지 내 화면에서만 바뀐다. */
+	bool bLocalLobbyReady = false;
 };
