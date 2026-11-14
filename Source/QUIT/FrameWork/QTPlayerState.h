@@ -14,16 +14,22 @@ class QUIT_API AQTPlayerState : public APlayerState
 	GENERATED_BODY()
 
 public:
-	/** 플레이어별 복제 속성(서버·클라)**/
-	virtual void GetLifetimeReplicatedProps(
-		TArray<FLifetimeProperty>& OutLifetimeProps
-	) const override;
+	/** 플레이어별 복제 속성(서버·클라) **/
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	/** 클라. 자기 PlayerState가 준비되면 로컬 닉네임을 서버에 전달함 **/
+	/** 클라 로컬. 자기 PlayerState가 준비되면 로컬 닉네임을 서버에 전달함 **/
 	virtual void ClientInitialize(AController* in_controller) override;
 
-	/** 클라. 대기실에서 선택한 닉네임을 서버에 제출함 **/
+	/** 로컬 플레이어. 대기실에서 선택한 닉네임을 서버에 제출함 **/
 	void submit_local_nickname(const FString& in_nickname);
+
+	/** 자기 준비/준비 취소를 서버에 요청함 **/
+	UFUNCTION(BlueprintCallable, Server, Reliable, Category = "QT|Lobby")
+	void server_set_ready(bool in_ready);
+
+	/** 서버·클라: 이 플레이어의 준비 상태를 조회함 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Lobby")
+	bool is_ready() const;
 
 	/** 서버 전용. 양수의 분노 게이지. MAX = 100 **/
 	void auth_add_anger_gauge(int32 in_amount);
@@ -31,23 +37,20 @@ public:
 	/** 서버 전용. 처음 퇴사 가능 상태가 될 때의 서버 시각을 저장 **/
 	void auth_set_quit_ready(double in_ready_server_time);
 
-	/** 서버,클라: 조회하는 현재 게이지. 누적 점수. **/
+	/** 서버,클라: 조회하는 현재 게이지. 누적 점수 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	int32 get_anger_gauge() const;
 
-	/** 서버,클라: 조회하는 퇴사 가능 여부. 도달시 true **/
+	/** 서버,클라: 조회하는 퇴사 가능 여부. 도달 시 true **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	bool is_quit_ready() const;
 
-	/** 서버,클라: 최초 기준치 도달 서버 시각. 미도달이면 -1이다 **/
+	/** 서버,클라: 최초 기준치 도달 서버 시각. 미도달이면 -1 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	double get_quit_ready_time() const;
 
 	/** 서버 전용. 빈 칸에 일반 또는 미션 아이템 하나를 저장함 **/
-	bool auth_store_item(
-		UItemDefinition* in_item_definition,
-		AItemPickup* in_source_pickup = nullptr
-	);
+	bool auth_store_item(UItemDefinition* in_item_definition, AItemPickup* in_source_pickup = nullptr);
 
 	/** 서버 전용. 맵 액터 제거에 실패했을 때 방금 저장한 아이템을 되돌림 **/
 	void auth_undo_item_store(UItemDefinition* in_item_definition);
@@ -85,10 +88,7 @@ public:
 	/** 서버 전용. 방금 사용한 일반 아이템을 칸에서 제거함 **/
 	bool auth_consume_general_item(UItemDefinition* in_expected_item);
 
-	/**
-	 * 서버 전용. 요구 ID의 미션 아이템을 소모하고,
-	 * 재스폰에 필요한 DA·액터 클래스·원래 위치를 반환함.
-	 */
+	/** 서버 전용. 요구 ID의 미션 아이템을 소모하고 재스폰 정보 반환 **/
 	bool auth_take_mission_item(
 		FName in_required_item_id,
 		UItemDefinition*& out_item_definition,
@@ -108,6 +108,10 @@ protected:
 	/** 서버,클라: 최초 퇴사 가능 상태를 GameState로. 서버는 변경 직후 직접 호출 **/
 	UFUNCTION()
 	void on_rep_quit_ready();
+
+	/** 서버가 변경하고 모든 클라이언트에 복제하는 로비 준비 상태 **/
+	UPROPERTY(Replicated)
+	bool ready = false;
 
 	/** 서버 변경, 클라이언트에 복제하는 누적 게이지 **/
 	UPROPERTY(ReplicatedUsing = on_rep_anger_gauge)

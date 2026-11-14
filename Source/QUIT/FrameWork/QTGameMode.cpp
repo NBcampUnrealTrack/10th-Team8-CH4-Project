@@ -31,32 +31,73 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
 	/** GameState가 준비되지 않았다면 인원을 읽지 않는다 **/
-	if (!qt_game_state)
+	if (!IsValid(qt_game_state))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다.")
-		);
+		UE_LOG(LogTemp, Warning, TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다."));
 		return;
 	}
 
-	/** 호스트여부와 플레이어 아이디 **/
+	/** 호스트 여부와 플레이어 아이디 **/
 	AQTPlayerState* qt_player_state = NewPlayer
 		? NewPlayer->GetPlayerState<AQTPlayerState>()
 		: nullptr;
 
-	if (qt_player_state)
+	if (IsValid(qt_player_state))
 	{
 		UE_LOG(LogTemp, Log, TEXT("!! 플레이어 ID: %d / %s"),
 			qt_player_state->GetPlayerId(),
-			NewPlayer->IsLocalController() ? TEXT("호스트") : TEXT("클라이언트")
-		);
+			NewPlayer->IsLocalController() ? TEXT("호스트") : TEXT("클라이언트"));
 	}
 	else
 	{
 		UE_LOG(LogTemp, Warning, TEXT("!! 입장한 플레이어의 QTPlayerState를 아직 찾지 못했습니다."));
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("!! 플레이어 입장. 현재 인원: %d명"), qt_game_state->PlayerArray.Num());
+	/**
+	 * 대기 중 새 참가자가 들어오면 기존 시작 예약은 무효다.
+	 * 이전에 준비한 사람들의 남은 대기 시간을 이어 쓰지 않는다.
+	 */
+	if (qt_game_state->get_match_phase() == EQTMatchPhase::WaitingToStart
+		&& GetWorldTimerManager().IsTimerActive(start_timer_handle))
+	{
+		GetWorldTimerManager().ClearTimer(start_timer_handle);
+		UE_LOG(LogTemp, Log, TEXT("!! 새 플레이어 입장: 기존 매치 시작 예약 취소"));
+	}
+
+	/**
+	 * 새 참가자의 PlayerState가 아직 명단에 반영되지 않았다면
+	 * 기존 참가자만 보고 시작 예약을 다시 잡지 않는다.
+	 * 이후 해당 플레이어의 준비 요청이 오면 다시 판정한다.
+	 */
+	if (!IsValid(qt_player_state) || !qt_game_state->PlayerArray.Contains(qt_player_state))
+	{
+		return;
+	}
+
 	try_start_match();
+}
+
+void AQTGameMode::Logout(AController* Exiting)
+{
+	/** 퇴장 처리 중에는 기존 시작 예약을 유지하지 않음 **/
+	if (GetWorldTimerManager().IsTimerActive(start_timer_handle))
+	{
+		GetWorldTimerManager().ClearTimer(start_timer_handle);
+		UE_LOG(LogTemp, Log, TEXT("!! 플레이어 퇴장: 매치 시작 예약 취소"));
+	}
+
+	Super::Logout(Exiting);
+
+	/**
+	 * 퇴장 직후 PlayerArray 갱신 시점에 의존하지 않도록
+	 * 다음 틱에 남은 플레이어들의 준비 상태를 다시 확인함.
+	 */
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+	if (HasAuthority() && IsValid(qt_game_state)
+		&& qt_game_state->get_match_phase() == EQTMatchPhase::WaitingToStart)
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AQTGameMode::try_start_match);
+	}
 }
 
 void AQTGameMode::RestartPlayer(AController* NewPlayer)
@@ -77,33 +118,11 @@ void AQTGameMode::RestartPlayer(AController* NewPlayer)
 		return;
 	}
 
-	qt_character->OnLetterPickRequested.AddUniqueDynamic(
-		this,
-		&AQTGameMode::on_letter_pick_requested
-	);
-
-	qt_character->OnBodySlamHit.AddUniqueDynamic(
-		this,
-		&AQTGameMode::on_body_slam_hit
-	);
-
-	/** 일반·미션 아이템 E키 요청을 GameMode에 연결함 **/
-	qt_character->OnItemPickRequested.AddUniqueDynamic(
-		this,
-		&AQTGameMode::on_item_pick_requested
-	);
-
-	/** G키 일반 아이템 버리기 신호를 GameMode에 연결함 **/
-	qt_character->OnDropItemPressed.AddUniqueDynamic(
-		this,
-		&AQTGameMode::on_drop_item_pressed
-	);
-
-	/** Q키 일반 아이템 사용 신호를 GameMode에 연결함 **/
-	qt_character->OnUseItemPressed.AddUniqueDynamic(
-		this,
-		&AQTGameMode::on_use_item_pressed
-	);
+	qt_character->OnLetterPickRequested.AddUniqueDynamic(this, &AQTGameMode::on_letter_pick_requested);
+	qt_character->OnBodySlamHit.AddUniqueDynamic(this, &AQTGameMode::on_body_slam_hit);
+	qt_character->OnItemPickRequested.AddUniqueDynamic(this, &AQTGameMode::on_item_pick_requested);
+	qt_character->OnDropItemPressed.AddUniqueDynamic(this, &AQTGameMode::on_drop_item_pressed);
+	qt_character->OnUseItemPressed.AddUniqueDynamic(this, &AQTGameMode::on_use_item_pressed);
 
 	UE_LOG(LogTemp, Log, TEXT("!! 사직서 줍기 신호 연결: %s"), *qt_character->GetName());
 }
@@ -124,8 +143,7 @@ void AQTGameMode::apply_local_nickname(AController* in_controller)
 		return;
 	}
 
-	AQTPlayerState* player_state =
-		player_controller->GetPlayerState<AQTPlayerState>();
+	AQTPlayerState* player_state = player_controller->GetPlayerState<AQTPlayerState>();
 	UQTGameInstance* qt_game_instance = GetWorld()
 		? GetWorld()->GetGameInstance<UQTGameInstance>()
 		: nullptr;
@@ -137,8 +155,7 @@ void AQTGameMode::apply_local_nickname(AController* in_controller)
 
 	const FString selected_nickname = qt_game_instance->get_nickname();
 
-	if (selected_nickname.IsEmpty()
-		|| player_state->GetPlayerName() == selected_nickname)
+	if (selected_nickname.IsEmpty() || player_state->GetPlayerName() == selected_nickname)
 	{
 		return;
 	}
@@ -146,10 +163,8 @@ void AQTGameMode::apply_local_nickname(AController* in_controller)
 	player_state->SetPlayerName(selected_nickname);
 	player_state->ForceNetUpdate();
 
-	UE_LOG(LogTemp, Log,
-		TEXT("!! PlayerState 닉네임 반영. PlayerId: %d / 이름: %s"),
-		player_state->GetPlayerId(),
-		*selected_nickname);
+	UE_LOG(LogTemp, Log, TEXT("!! PlayerState 닉네임 반영. PlayerId: %d / 이름: %s"),
+		player_state->GetPlayerId(), *selected_nickname);
 }
 
 /** 서버에서 Q키 신호를 받아 일반 아이템을 사용함 **/
@@ -162,8 +177,7 @@ void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 		return;
 	}
 
-	APlayerController* player_controller =
-		Cast<APlayerController>(in_character->GetController());
+	APlayerController* player_controller = Cast<APlayerController>(in_character->GetController());
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
 	if (!IsValid(player_controller)
@@ -174,8 +188,7 @@ void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 		return;
 	}
 
-	AQTPlayerState* player_state =
-		player_controller->GetPlayerState<AQTPlayerState>();
+	AQTPlayerState* player_state = player_controller->GetPlayerState<AQTPlayerState>();
 
 	if (!IsValid(player_state)
 		|| !qt_game_state->PlayerArray.Contains(player_state)
@@ -185,8 +198,7 @@ void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 	}
 
 	UItemDefinition* held_item = player_state->get_general_item();
-	const UConsumableItemDefinition* consumable =
-		Cast<UConsumableItemDefinition>(held_item);
+	const UConsumableItemDefinition* consumable = Cast<UConsumableItemDefinition>(held_item);
 
 	if (!IsValid(consumable))
 	{
@@ -196,12 +208,8 @@ void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 
 	if (!consumable->EffectClass)
 	{
-		UE_LOG(
-			LogTemp,
-			Warning,
-			TEXT("!! Q 사용 거부: %s의 EffectClass가 비어 있습니다."),
-			*consumable->GetName()
-		);
+		UE_LOG(LogTemp, Warning, TEXT("!! Q 사용 거부: %s의 EffectClass가 비어 있습니다."),
+			*consumable->GetName());
 		return;
 	}
 
@@ -210,48 +218,31 @@ void AQTGameMode::on_use_item_pressed(AQUITCharacter* in_character)
 
 	if (!IsValid(effect) || !effect->apply(in_character, consumable))
 	{
-		UE_LOG(
-			LogTemp,
-			Warning,
-			TEXT("!! Q 사용 실패: %s / 아이템 유지"),
-			*consumable->GetName()
-		);
+		UE_LOG(LogTemp, Warning, TEXT("!! Q 사용 실패: %s / 아이템 유지"),
+			*consumable->GetName());
 		return;
 	}
 
 	/** 효과가 사용 가능하다고 판정된 경우에만 일반 칸을 비움 **/
 	if (!player_state->auth_consume_general_item(held_item))
 	{
-		UE_LOG(
-			LogTemp,
-			Error,
-			TEXT("!! Q 사용 후 일반 칸 비우기 실패: %s"),
-			*consumable->GetName()
-		);
+		UE_LOG(LogTemp, Error, TEXT("!! Q 사용 후 일반 칸 비우기 실패: %s"),
+			*consumable->GetName());
 		return;
 	}
 
-	UE_LOG(
-		LogTemp,
-		Log,
-		TEXT("!! Q 아이템 사용 및 소모. PlayerId: %d / 아이템: %s"),
-		player_state->GetPlayerId(),
-		*consumable->GetName()
-	);
+	UE_LOG(LogTemp, Log, TEXT("!! Q 아이템 사용 및 소모. PlayerId: %d / 아이템: %s"),
+		player_state->GetPlayerId(), *consumable->GetName());
 }
 
-void AQTGameMode::on_letter_pick_requested(
-	AQUITCharacter* in_character,
-	AActor* in_letter_actor
-)
+void AQTGameMode::on_letter_pick_requested(AQUITCharacter* in_character, AActor* in_letter_actor)
 {
 	if (!HasAuthority() || !IsValid(in_character) || !IsValid(in_letter_actor))
 	{
 		return;
 	}
 
-	APlayerController* player_controller =
-		Cast<APlayerController>(in_character->GetController());
+	APlayerController* player_controller = Cast<APlayerController>(in_character->GetController());
 
 	if (!player_controller || player_controller->GetPawn() != in_character)
 	{
@@ -260,9 +251,9 @@ void AQTGameMode::on_letter_pick_requested(
 
 	/** 캐릭터의 직접 호출로 이미 줍기에 성공했다면 중복 판정하지 않음 **/
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
 	if (qt_game_state
-		&& qt_game_state->get_letter_holder()
-		== player_controller->GetPlayerState<AQTPlayerState>())
+		&& qt_game_state->get_letter_holder() == player_controller->GetPlayerState<AQTPlayerState>())
 	{
 		in_character->SetHasLetter(true);
 		return;
@@ -279,24 +270,17 @@ void AQTGameMode::on_letter_pick_requested(
 }
 
 /** 서버에서 일반·미션 아이템 E키 줍기 요청을 처리함 **/
-void AQTGameMode::on_item_pick_requested(
-	AQUITCharacter* in_character,
-	AActor* in_item_actor
-)
+void AQTGameMode::on_item_pick_requested(AQUITCharacter* in_character, AActor* in_item_actor)
 {
-	UE_LOG(LogTemp, Log, TEXT("!! GameMode -> 아이템 대상: %s"),
-		*GetNameSafe(in_item_actor));
+	UE_LOG(LogTemp, Log, TEXT("!! GameMode -> 아이템 대상: %s"), *GetNameSafe(in_item_actor));
 
-	if (!HasAuthority()
-		|| !IsValid(in_character)
-		|| !IsValid(in_item_actor))
+	if (!HasAuthority() || !IsValid(in_character) || !IsValid(in_item_actor))
 	{
 		return;
 	}
 
 	AItemPickup* item_pickup = Cast<AItemPickup>(in_item_actor);
-	APlayerController* player_controller =
-		Cast<APlayerController>(in_character->GetController());
+	APlayerController* player_controller = Cast<APlayerController>(in_character->GetController());
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
 	if (!item_pickup
@@ -310,8 +294,7 @@ void AQTGameMode::on_item_pick_requested(
 		return;
 	}
 
-	AQTPlayerState* player_state =
-		player_controller->GetPlayerState<AQTPlayerState>();
+	AQTPlayerState* player_state = player_controller->GetPlayerState<AQTPlayerState>();
 	UItemDefinition* item_definition = item_pickup->GetItemDefinition();
 
 	if (!player_state
@@ -325,6 +308,7 @@ void AQTGameMode::on_item_pick_requested(
 
 	/** 캐릭터의 서버 거리 검사에 사용한 범위(200cm + 여유 150cm)와 맞춤 **/
 	const float server_pick_distance = 350.0f;
+
 	if (FVector::DistSquared(
 		in_character->GetActorLocation(),
 		item_pickup->GetActorLocation()
@@ -336,13 +320,8 @@ void AQTGameMode::on_item_pick_requested(
 	/** 칸이 차 있으면 아이템은 맵에 그대로 남음 **/
 	if (!player_state->auth_store_item(item_definition, item_pickup))
 	{
-		UE_LOG(
-			LogTemp,
-			Log,
-			TEXT("!! 아이템 줍기 거부: 슬롯 없음. PlayerId: %d / 아이템: %s"),
-			player_state->GetPlayerId(),
-			*item_definition->GetName()
-		);
+		UE_LOG(LogTemp, Log, TEXT("!! 아이템 줍기 거부: 슬롯 없음. PlayerId: %d / 아이템: %s"),
+			player_state->GetPlayerId(), *item_definition->GetName());
 		return;
 	}
 
@@ -358,14 +337,10 @@ void AQTGameMode::on_item_pick_requested(
 		return;
 	}
 
-	UE_LOG(
-		LogTemp,
-		Log,
-		TEXT("!! 아이템 줍기 성공. PlayerId: %d / 아이템: %s / 분류: %s"),
+	UE_LOG(LogTemp, Log, TEXT("!! 아이템 줍기 성공. PlayerId: %d / 아이템: %s / 분류: %s"),
 		player_state->GetPlayerId(),
 		*item_definition->GetName(),
-		*UEnum::GetValueAsString(item_definition->GetCategory())
-	);
+		*UEnum::GetValueAsString(item_definition->GetCategory()));
 }
 
 /** 서버에서 G키 신호를 받아 일반 아이템 재등장을 예약함 **/
@@ -376,8 +351,7 @@ void AQTGameMode::on_drop_item_pressed(AQUITCharacter* in_character)
 		return;
 	}
 
-	APlayerController* player_controller =
-		Cast<APlayerController>(in_character->GetController());
+	APlayerController* player_controller = Cast<APlayerController>(in_character->GetController());
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
 	if (!player_controller
@@ -388,8 +362,7 @@ void AQTGameMode::on_drop_item_pressed(AQUITCharacter* in_character)
 		return;
 	}
 
-	AQTPlayerState* player_state =
-		player_controller->GetPlayerState<AQTPlayerState>();
+	AQTPlayerState* player_state = player_controller->GetPlayerState<AQTPlayerState>();
 
 	if (!player_state
 		|| !qt_game_state->PlayerArray.Contains(player_state)
@@ -414,41 +387,32 @@ void AQTGameMode::on_drop_item_pressed(AQUITCharacter* in_character)
 		false
 	);
 
-	UE_LOG(LogTemp, Log,
-		TEXT("!! 일반 아이템 버리기 예약. PlayerId: %d / %.1f초 뒤 원래 위치 재등장"),
-		player_state->GetPlayerId(),
-		general_item_respawn_delay);
+	UE_LOG(LogTemp, Log, TEXT("!! 일반 아이템 버리기 예약. PlayerId: %d / %.1f초 뒤 원래 위치 재등장"),
+		player_state->GetPlayerId(), general_item_respawn_delay);
 }
 
 /** 서버에서 기다린 뒤 일반 아이템을 원래 위치에 다시 생성함 **/
-void AQTGameMode::finish_general_item_drop(
-	TWeakObjectPtr<AQTPlayerState> in_player_state
-)
+void AQTGameMode::finish_general_item_drop(TWeakObjectPtr<AQTPlayerState> in_player_state)
 {
 	AQTPlayerState* player_state = in_player_state.Get();
 
-	if (!HasAuthority()
-		|| !IsValid(player_state)
-		|| !player_state->is_general_item_drop_pending())
+	if (!HasAuthority() || !IsValid(player_state) || !player_state->is_general_item_drop_pending())
 	{
 		return;
 	}
 
 	UItemDefinition* item_definition = player_state->get_general_item();
-	TSubclassOf<AItemPickup> pickup_class =
-		player_state->get_general_item_pickup_class();
+	TSubclassOf<AItemPickup> pickup_class = player_state->get_general_item_pickup_class();
 
 	if (!IsValid(item_definition) || !pickup_class || !GetWorld())
 	{
 		player_state->auth_cancel_general_item_drop();
-
 		UE_LOG(LogTemp, Warning,
 			TEXT("!! 일반 아이템 재등장 실패: 아이템 데이터 또는 액터 클래스를 찾지 못했습니다."));
 		return;
 	}
 
-	const FTransform spawn_transform =
-		player_state->get_general_item_spawn_transform();
+	const FTransform spawn_transform = player_state->get_general_item_spawn_transform();
 
 	/** BeginPlay 전에 ItemDefinition을 넣을 수 있도록 지연 스폰함 **/
 	AItemPickup* new_pickup = GetWorld()->SpawnActorDeferred<AItemPickup>(
@@ -462,7 +426,6 @@ void AQTGameMode::finish_general_item_drop(
 	if (!IsValid(new_pickup))
 	{
 		player_state->auth_cancel_general_item_drop();
-
 		UE_LOG(LogTemp, Warning,
 			TEXT("!! 일반 아이템 재등장 실패. PlayerId: %d / 일반 칸 유지"),
 			player_state->GetPlayerId());
@@ -475,7 +438,6 @@ void AQTGameMode::finish_general_item_drop(
 	if (!IsValid(new_pickup) || new_pickup->IsActorBeingDestroyed())
 	{
 		player_state->auth_cancel_general_item_drop();
-
 		UE_LOG(LogTemp, Warning,
 			TEXT("!! 일반 아이템 재등장 완료 실패. PlayerId: %d / 일반 칸 유지"),
 			player_state->GetPlayerId());
@@ -493,10 +455,7 @@ void AQTGameMode::finish_general_item_drop(
 }
 
 /** 서버에서 미션 아이템을 소모하고 원위치 재스폰을 예약함 **/
-bool AQTGameMode::report_mission_item_completed(
-	AQTPlayerState* in_player,
-	FName in_required_item_id
-)
+bool AQTGameMode::report_mission_item_completed(AQTPlayerState* in_player, FName in_required_item_id)
 {
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
@@ -521,10 +480,8 @@ bool AQTGameMode::report_mission_item_completed(
 		pickup_class,
 		spawn_transform))
 	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("!! 미션 아이템 소모 거부. PlayerId: %d / 요구 ID: %s"),
-			in_player->GetPlayerId(),
-			*in_required_item_id.ToString());
+		UE_LOG(LogTemp, Warning, TEXT("!! 미션 아이템 소모 거부. PlayerId: %d / 요구 ID: %s"),
+			in_player->GetPlayerId(), *in_required_item_id.ToString());
 		return false;
 	}
 
@@ -533,6 +490,7 @@ bool AQTGameMode::report_mission_item_completed(
 	job.item_definition = item_definition;
 	job.pickup_class = pickup_class;
 	job.spawn_transform = spawn_transform;
+
 	pending_mission_item_respawns.Add(job);
 
 	FTimerHandle respawn_timer_handle;
@@ -582,9 +540,7 @@ void AQTGameMode::finish_mission_item_respawn(int32 in_job_id)
 	}
 
 	/** 스폰이 끝날 때까지 배열에 작업을 남겨 DA 참조를 유지함 **/
-	const FQTMissionItemRespawnJob& job =
-		pending_mission_item_respawns[job_index];
-
+	const FQTMissionItemRespawnJob& job = pending_mission_item_respawns[job_index];
 	UItemDefinition* item_definition = job.item_definition.Get();
 	const TSubclassOf<AItemPickup> pickup_class = job.pickup_class;
 	const FTransform spawn_transform = job.spawn_transform;
@@ -627,18 +583,14 @@ void AQTGameMode::finish_mission_item_respawn(int32 in_job_id)
 		return;
 	}
 
-	UE_LOG(LogTemp, Log,
-		TEXT("!! 미션 아이템 원위치 재등장. 아이템: %s / 위치: %s"),
+	UE_LOG(LogTemp, Log, TEXT("!! 미션 아이템 원위치 재등장. 아이템: %s / 위치: %s"),
 		*item_definition->GetName(),
 		*spawn_transform.GetLocation().ToCompactString());
 
 	pending_mission_item_respawns.RemoveAt(job_index);
 }
 
-void AQTGameMode::on_body_slam_hit(
-	AQUITCharacter* in_attacker,
-	AQUITCharacter* in_victim
-)
+void AQTGameMode::on_body_slam_hit(AQUITCharacter* in_attacker, AQUITCharacter* in_victim)
 {
 	if (!HasAuthority()
 		|| !IsValid(in_attacker)
@@ -648,10 +600,8 @@ void AQTGameMode::on_body_slam_hit(
 		return;
 	}
 
-	APlayerController* attacker_controller =
-		Cast<APlayerController>(in_attacker->GetController());
-	APlayerController* victim_controller =
-		Cast<APlayerController>(in_victim->GetController());
+	APlayerController* attacker_controller = Cast<APlayerController>(in_attacker->GetController());
+	APlayerController* victim_controller = Cast<APlayerController>(in_victim->GetController());
 
 	if (!attacker_controller
 		|| !victim_controller
@@ -686,14 +636,12 @@ void AQTGameMode::report_player_skill_hit(
 		in_victim_controller->GetPlayerState<AQTPlayerState>();
 
 	/** 사직서를 들지 않은 플레이어가 맞았다면 낙하시키지 않음 **/
-	if (!victim_player_state
-		|| qt_game_state->get_letter_holder() != victim_player_state)
+	if (!victim_player_state || qt_game_state->get_letter_holder() != victim_player_state)
 	{
 		return;
 	}
 
-	AQUITCharacter* victim_character =
-		Cast<AQUITCharacter>(in_victim_controller->GetPawn());
+	AQUITCharacter* victim_character = Cast<AQUITCharacter>(in_victim_controller->GetPawn());
 	AActor* current_letter_actor = letter_actor.Get();
 
 	if (!victim_character
@@ -716,12 +664,11 @@ void AQTGameMode::report_player_skill_hit(
 	);
 
 	const FVector victim_location = victim_character->GetActorLocation();
-	const FVector trace_start =
-		victim_location + offset + FVector(0.0f, 0.0f, 100.0f);
-	const FVector trace_end =
-		victim_location + offset - FVector(0.0f, 0.0f, 500.0f);
+	const FVector trace_start = victim_location + offset + FVector(0.0f, 0.0f, 100.0f);
+	const FVector trace_end = victim_location + offset - FVector(0.0f, 0.0f, 500.0f);
 
 	FHitResult ground_hit;
+
 	FCollisionObjectQueryParams ground_objects;
 	ground_objects.AddObjectTypesToQuery(ECC_WorldStatic);
 
@@ -738,8 +685,7 @@ void AQTGameMode::report_player_skill_hit(
 		ground_objects,
 		trace_params))
 	{
-		drop_location = ground_hit.ImpactPoint
-			+ FVector(0.0f, 0.0f, 20.0f);
+		drop_location = ground_hit.ImpactPoint + FVector(0.0f, 0.0f, 20.0f);
 	}
 	else
 	{
@@ -800,7 +746,7 @@ bool AQTGameMode::report_player_on_exit(APlayerController* in_player_controller)
 		return false;
 	}
 
-	/** 기존 순위 산정 방식을 이용해 참가자 결과를 만들고, 승자만 맨 앞으로 옮김 **/
+	/** 기존 순위 산정 방식으로 참가자 결과를 만들고, 승자만 맨 앞으로 옮김 **/
 	FQTMatchResult result = build_time_up_result(qt_game_state);
 	const int32 winner_player_id = player_state->GetPlayerId();
 
@@ -838,6 +784,7 @@ bool AQTGameMode::report_player_on_exit(APlayerController* in_player_controller)
 
 	/** 종료 결과를 먼저 준비하고 상태를 Ended로 바꿔 종료 이벤트를 발생시킴 **/
 	GetWorldTimerManager().ClearTimer(match_timer_handle);
+
 	qt_game_state->auth_set_match_result(result);
 	qt_game_state->auth_set_match_phase(EQTMatchPhase::Ended);
 
@@ -884,19 +831,58 @@ bool AQTGameMode::add_anger_gauge(
 	return true;
 }
 
-void AQTGameMode::try_start_match()
+bool AQTGameMode::are_all_players_ready()
 {
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
-	if (!qt_game_state)
+	if (!IsValid(qt_game_state)
+		|| qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart
+		|| qt_game_state->PlayerArray.Num() < min_players_to_start)
+	{
+		return false;
+	}
+
+	for (APlayerState* player_state : qt_game_state->PlayerArray)
+	{
+		AQTPlayerState* qt_player_state = Cast<AQTPlayerState>(player_state);
+
+		if (!IsValid(qt_player_state) || !qt_player_state->is_ready())
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void AQTGameMode::notify_player_ready_changed()
+{
+	if (HasAuthority())
+	{
+		try_start_match();
+	}
+}
+
+void AQTGameMode::try_start_match()
+{
+	if (!HasAuthority())
 	{
 		return;
 	}
 
-	/** 대기 중이고 최소 인원을 충족했을 때만 한 번 예약한다 **/
-	if (qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart
-		|| qt_game_state->PlayerArray.Num() < min_players_to_start
-		|| GetWorldTimerManager().IsTimerActive(start_timer_handle))
+	if (!are_all_players_ready())
+	{
+		/** 준비 취소·인원 감소 시 기존 Start Delay 예약을 즉시 취소 **/
+		if (GetWorldTimerManager().IsTimerActive(start_timer_handle))
+		{
+			GetWorldTimerManager().ClearTimer(start_timer_handle);
+			UE_LOG(LogTemp, Log, TEXT("!! 매치 시작 예약 취소: 인원 부족 또는 준비 취소"));
+		}
+		return;
+	}
+
+	/** 이미 예약했다면 준비 요청이 다시 와도 시간을 초기화하지 않음 **/
+	if (GetWorldTimerManager().IsTimerActive(start_timer_handle))
 	{
 		return;
 	}
@@ -916,27 +902,21 @@ void AQTGameMode::start_match()
 {
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
-	if (!qt_game_state)
+	/** 타이머가 끝나는 순간에도 인원·전원 준비 조건을 다시 확인 **/
+	if (!IsValid(qt_game_state) || !are_all_players_ready())
 	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! 매치 시작 취소: 현재 인원이 부족하거나 전원 준비가 아닙니다."));
 		return;
 	}
 
-	/** 기다리는 동안 인원이 줄었을 수 있으므로 시작 직전에 다시 확인한다 **/
-	if (qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart
-		|| qt_game_state->PlayerArray.Num() < min_players_to_start)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("!! 매치 시작 취소: 현재 인원이 부족하거나 이미 시작됐습니다.")
-		);
-		return;
-	}
-
-	const double start_server_time =
-		qt_game_state->GetServerWorldTimeSeconds();
+	const double start_server_time = qt_game_state->GetServerWorldTimeSeconds();
 
 	qt_game_state->auth_set_match_times(
 		start_server_time,
 		start_server_time + match_duration
 	);
+
 	qt_game_state->auth_set_match_phase(EQTMatchPhase::Playing);
 
 	GetWorldTimerManager().SetTimer(
@@ -948,16 +928,14 @@ void AQTGameMode::start_match()
 	);
 
 	UE_LOG(LogTemp, Log, TEXT("!! 매치 시작. 현재 인원: %d명"),
-		qt_game_state->PlayerArray.Num()
-	);
+		qt_game_state->PlayerArray.Num());
 }
 
 void AQTGameMode::check_match_timer()
 {
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 
-	if (!qt_game_state
-		|| qt_game_state->get_match_phase() != EQTMatchPhase::Playing)
+	if (!qt_game_state || qt_game_state->get_match_phase() != EQTMatchPhase::Playing)
 	{
 		GetWorldTimerManager().ClearTimer(match_timer_handle);
 		return;
@@ -970,14 +948,8 @@ void AQTGameMode::check_match_timer()
 			&& qt_game_state->get_elapsed_ratio() >= letter_release_ratio)
 		{
 			qt_game_state->auth_set_letter_released();
-
-			UE_LOG(
-				LogTemp,
-				Log,
-				TEXT("!! 사직서 풀림. 상태: AtSpawn")
-			);
+			UE_LOG(LogTemp, Log, TEXT("!! 사직서 풀림. 상태: AtSpawn"));
 		}
-
 		return;
 	}
 
@@ -994,17 +966,15 @@ void AQTGameMode::check_match_timer()
 		UE_LOG(LogTemp, Log, TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d"),
 			player_result.rank,
 			player_result.player_id,
-			player_result.anger_gauge
-		);
+			player_result.anger_gauge);
 	}
 }
 
 /** 시간 종료로 인한 실패 **/
-FQTMatchResult AQTGameMode::build_time_up_result(
-	AQTGameState* in_game_state
-)
+FQTMatchResult AQTGameMode::build_time_up_result(AQTGameState* in_game_state)
 {
 	FQTMatchResult result;
+
 	result.end_reason = EQTMatchEndReason::TimeUp;
 	result.winner_player_id = INDEX_NONE;
 
@@ -1023,6 +993,7 @@ FQTMatchResult AQTGameMode::build_time_up_result(
 		player_result.anger_gauge = qt_player_state->get_anger_gauge();
 		player_result.quit_ready = qt_player_state->is_quit_ready();
 		player_result.quit_ready_time = qt_player_state->get_quit_ready_time();
+		player_result.quit_success = false;
 
 		result.rankings.Add(player_result);
 	}
@@ -1041,8 +1012,7 @@ FQTMatchResult AQTGameMode::build_time_up_result(
 				return in_a.quit_ready;
 			}
 
-			if (in_a.quit_ready
-				&& in_a.quit_ready_time != in_b.quit_ready_time)
+			if (in_a.quit_ready && in_a.quit_ready_time != in_b.quit_ready_time)
 			{
 				return in_a.quit_ready_time < in_b.quit_ready_time;
 			}
@@ -1091,6 +1061,7 @@ bool AQTGameMode::try_pick_letter(
 
 	/** 테스트용 줍기 거리: 플레이어와 사직서 사이 200cm 이내 **/
 	const float pick_distance = 200.0f;
+
 	if (FVector::DistSquared(
 		player_pawn->GetActorLocation(),
 		in_letter_actor->GetActorLocation()

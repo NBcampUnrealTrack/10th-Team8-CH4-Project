@@ -40,11 +40,17 @@ class QUIT_API AQTGameMode : public AGameModeBase
 public:
 	AQTGameMode();
 
-	/** 플레이어 입장 후 현재 인원과 매치 시작 조건을 확인**/
+	/** 플레이어 입장 후 현재 인원과 매치 시작 조건을 확인 **/
 	virtual void PostLogin(APlayerController* NewPlayer) override;
+
+	/** 플레이어가 나가면 시작 예약을 취소하고 남은 인원을 다시 확인 **/
+	virtual void Logout(AController* Exiting) override;
 
 	/** 서버에서 플레이어 폰을 만든 뒤 사직서 줍기 신호를 연결함 **/
 	virtual void RestartPlayer(AController* NewPlayer) override;
+
+	/** 서버 전용. 준비 상태가 바뀌면 시작 예약을 다시 판정함 **/
+	void notify_player_ready_changed();
 
 	/** 서버 전용. 플레이어가 가까운 사직서를 줍는지 판정함 **/
 	UFUNCTION(BlueprintCallable, Category = "QT|Letter")
@@ -70,21 +76,19 @@ public:
 
 	/**
 	 * 서버 전용. 아이템 필요 미션의 성공 확정 시 호출할 API.
-	 * 요구 ID의 미션 아이템을 소모하고 0.1초 뒤 원래 위치 재스폰을 예약함.
-	 * 현재 MissionActor에서는 아직 호출하지 않음.
+	 * 요구 ID의 미션 아이템을 소모하고 설정된 시간 뒤 원래 위치 재스폰을 예약함.
 	 */
-	 /** 현재 연결에서는 MissionActor의 성공 확정 지점에서 호출함 **/
 	bool report_mission_item_completed(
 		AQTPlayerState* in_player,
 		FName in_required_item_id
 	);
 
 protected:
-	/** 기본 인원 4명 -> BP의 Class Default 에서 수정해서 테스트하세요 **/
+	/** 기본 인원 4명 -> BP의 Class Default에서 수정해서 테스트하세요 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "1"))
 	int32 min_players_to_start = 4;
 
-	/**	매치 카운트 다운  **/
+	/** 매치 시작 대기 시간 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
 	float start_delay = 3.0f;
 
@@ -92,10 +96,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "1.0"))
 	double match_duration = 720.0;
 
-	/** 최소 인원 충족 시 시작 타이머 **/
+	/** 최소 인원 충족 및 전원 준비 여부를 확인하고 시작 타이머를 관리함 **/
 	void try_start_match();
 
-	/** 시작 직전에 인원을 다시 확인하고 Waiting -> Playing 변경 **/
+	/** 현재 인원이 최소 인원 이상이고 전원 준비했는지 확인함 **/
+	bool are_all_players_ready();
+
+	/** 시작 직전에 인원과 준비 상태를 다시 확인하고 Waiting -> Playing 변경 **/
 	void start_match();
 
 	/** 진행 중인 매치의 제한 시간이 끝났는지 확인 **/
