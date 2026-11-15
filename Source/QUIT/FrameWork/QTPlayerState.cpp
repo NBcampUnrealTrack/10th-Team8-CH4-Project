@@ -13,10 +13,10 @@ void AQTPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(AQTPlayerState, ready);
+	DOREPLIFETIME(AQTPlayerState, ready); // lobby 준비 상태
 	DOREPLIFETIME(AQTPlayerState, anger_gauge);
-	DOREPLIFETIME(AQTPlayerState, quit_ready);
-	DOREPLIFETIME(AQTPlayerState, quit_ready_time);
+	DOREPLIFETIME(AQTPlayerState, quit_ready); // 분노 게이지 퇴사 가능 여부
+	DOREPLIFETIME(AQTPlayerState, quit_ready_time); // 최초 퇴사 가능 시각
 	DOREPLIFETIME(AQTPlayerState, general_item);
 	DOREPLIFETIME(AQTPlayerState, mission_item);
 }
@@ -41,6 +41,10 @@ void AQTPlayerState::submit_local_nickname(const FString& in_nickname)
 
 void AQTPlayerState::server_set_ready_Implementation(bool in_ready)
 {
+
+	UE_LOG(LogTemp, Warning, TEXT("!! READY RPC 진입. PlayerId: %d / 요청: %s / 서버권한: %s"),
+		GetPlayerId(), in_ready ? TEXT("true") : TEXT("false"), HasAuthority() ? TEXT("true") : TEXT("false"));
+
 	if (!HasAuthority())
 	{
 		return;
@@ -62,6 +66,10 @@ void AQTPlayerState::server_set_ready_Implementation(bool in_ready)
 	}
 
 	ready = in_ready;
+	UE_LOG(LogTemp, Warning, TEXT("!! READY 서버 변경. PlayerId: %d / 이름: %s / ready: %s"),
+		GetPlayerId(), *GetPlayerName(), ready ? TEXT("true") : TEXT("false"));
+
+
 	ForceNetUpdate();
 
 	UE_LOG(LogTemp, Log, TEXT("!! 준비 상태 변경. PlayerId: %d / 준비: %s"),
@@ -70,6 +78,13 @@ void AQTPlayerState::server_set_ready_Implementation(bool in_ready)
 
 	qt_game_mode->notify_player_ready_changed();
 }
+
+void AQTPlayerState::on_rep_ready()
+{
+	UE_LOG(LogTemp, Warning, TEXT("!! READY 클라이언트 수신. PlayerId: %d / 이름: %s / ready: %s"),
+		GetPlayerId(), *GetPlayerName(), ready ? TEXT("true") : TEXT("false"));
+}
+
 
 bool AQTPlayerState::is_ready() const
 {

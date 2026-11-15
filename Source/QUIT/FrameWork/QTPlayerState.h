@@ -110,8 +110,12 @@ protected:
 	void on_rep_quit_ready();
 
 	/** 서버가 변경하고 모든 클라이언트에 복제하는 로비 준비 상태 **/
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = on_rep_ready)
 	bool ready = false;
+
+	UFUNCTION()
+	void on_rep_ready();
+
 
 	/** 서버 변경, 클라이언트에 복제하는 누적 게이지 **/
 	UPROPERTY(ReplicatedUsing = on_rep_anger_gauge)
