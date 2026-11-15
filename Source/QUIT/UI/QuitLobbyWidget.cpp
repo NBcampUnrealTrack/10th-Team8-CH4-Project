@@ -1,6 +1,10 @@
-// QuitLobbyWidget.cpp
+﻿// QuitLobbyWidget.cpp
 #include "UI/QuitLobbyWidget.h"
 #include "UI/QuitNameplateWidget.h"
+
+#include "FrameWork/QTPlayerState.h"
+#include "GameFramework/PlayerController.h"
+
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
@@ -223,8 +227,24 @@ FQuitLobbyInfo UQuitLobbyWidget::MakePreviewLobby(int32 PlayerCount, bool bMeRea
 
 void UQuitLobbyWidget::HandleReadyClicked()
 {
+	UE_LOG(LogTemp, Warning, TEXT("!! 로비 준비 버튼 클릭"));
+
+	APlayerController* owner_controller = GetOwningPlayer();
+	AQTPlayerState* player_state = IsValid(owner_controller) ? owner_controller->GetPlayerState<AQTPlayerState>() : nullptr;
+	if (!IsValid(player_state))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 로비 준비 요청 실패: 위젯의 Owning Player 또는 QTPlayerState가 없습니다."));
+		return;
+	}
+
+	const bool new_ready = !player_state->is_ready();
+	UE_LOG(LogTemp, Warning, TEXT("!! 로비 준비 요청. PlayerId: %d / 요청: %s"),
+		player_state->GetPlayerId(), new_ready ? TEXT("true") : TEXT("false"));
+
+	player_state->server_set_ready(new_ready);
 	OnReadyClicked.Broadcast();
 }
+
 
 void UQuitLobbyWidget::HandleLeaveClicked()
 {
