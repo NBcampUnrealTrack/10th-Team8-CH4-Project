@@ -14,6 +14,7 @@ class UInputAction;
 class UAnimMontage;
 class AQUITCharacter;
 class UQuitHUDWidget;
+class UMaterialInstanceDynamic;
 
 /**
  * 서버로 보내는 키 신호용 델리게이트 (E, Q, G), 스턴 신호
@@ -139,6 +140,24 @@ public:
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "QUIT|Status")
 	FQUITServerKeySignature OnStunned;
+
+
+	// ===================== 외형: 셔츠 색 (각 컴퓨터에서 호출) =====================
+
+	/**
+	 * 셔츠 색 바꾸기
+	 * - HUD가 명찰에 자리 색을 넣을 때 같이 불러 줌 → 명찰 · 사원증 · 셔츠 색이 항상 같음
+	 * - 화면에 보이는 것만 바꾸므로 복제하지 않음. 각 컴퓨터의 HUD가 같은 규칙으로 같은 색을 넣음
+	 * - 같은 색이 다시 들어오면 아무것도 안 함 (0.1초마다 불려도 부담 없음)
+	 * - 셔츠 슬롯 머티리얼이 M_QUITCharacter(또는 그 MI)여야 색이 바뀜
+	 * @param NewColor  셔츠 색 (자리 색)
+	 */
+	UFUNCTION(BlueprintCallable, Category = "QUIT|Look")
+	void SetShirtColor(FLinearColor NewColor);
+
+	/** 지금 셔츠 색 (아직 안 정해졌으면 흰색) */
+	UFUNCTION(BlueprintPure, Category = "QUIT|Look")
+	FLinearColor GetShirtColor() const { return CurrentShirtColor; }
 
 	// ===================== 서버 키 신호 (서버에서만 호출됨) =====================
 
@@ -616,6 +635,30 @@ private:
 	/** 줍기 감지선을 화면에 그리기 (테스트용. 초록 = 찾음, 빨강 = 없음) */
 	UPROPERTY(EditAnywhere, Category = "QUIT|Pickup")
 	bool bDebugPickupTrace = false;
+
+
+	// ----- 외형: 셔츠 색 설정 -----
+
+	/**
+	 * 셔츠 머티리얼이 들어 있는 메시 슬롯 번호
+	 * - BP_QUITCharacter → Mesh → Details → Materials의 Element 번호 (M_QUITCharacter를 넣은 칸)
+	 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Look")
+	int32 ShirtMaterialIndex = 0;
+
+	/** 셔츠 색 파라미터 이름. M_QUITCharacter의 VectorParameter 이름과 똑같아야 함 */
+	UPROPERTY(EditAnywhere, Category = "QUIT|Look")
+	FName ShirtColorParameterName = TEXT("ShirtColor");
+
+	/** 셔츠 색을 바꿀 수 있는 머티리얼 복사본 (처음 SetShirtColor 때 만듦, 이 컴퓨터에만 있음) */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> ShirtMaterial;
+
+	/** 지금 셔츠 색 */
+	FLinearColor CurrentShirtColor = FLinearColor::White;
+
+	/** 셔츠 색을 한 번이라도 넣었는지 (처음엔 같은 색이어도 칠하려고) */
+	bool bHasShirtColor = false;
 
 	// ----- 입력 에셋 (블루프린트에서 지정) -----
 
