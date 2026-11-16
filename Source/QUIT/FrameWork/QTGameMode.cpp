@@ -79,6 +79,88 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 
 void AQTGameMode::Logout(AController* Exiting)
 {
+	/**
+	 * Super::Logout() 이후에는 이탈자의 PlayerState나 Pawn을 읽지 못할 수 있다.
+	 * 진행 중인 매치에서 이탈자가 사직서 보유자라면 기존 액터를 바닥에 놓는다.
+	 */
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+	AQTPlayerState* exiting_player_state = Exiting ? Exiting->GetPlayerState<AQTPlayerState>() : nullptr;
+
+	if (HasAuthority() && IsValid(qt_game_state)
+		&& qt_game_state->get_match_phase() == EQTMatchPhase::Playing
+		&& qt_game_state->get_letter_state() == EQTLetterState::Held
+		&& IsValid(exiting_player_state)
+		&& qt_game_state->get_letter_holder() == exiting_player_state)
+	{
+		AActor* current_letter_actor = letter_actor.Get();
+		AQUITCharacter* exiting_character = Exiting ? Cast<AQUITCharacter>(Exiting->GetPawn()) : nullptr;
+
+		if (IsValid(current_letter_actor) && current_letter_actor->GetWorld() == GetWorld())
+		{
+			if (IsValid(exiting_character))
+			{
+				const FVector character_location = exiting_character->GetActorLocation();
+				const FVector trace_start = character_location + FVector(0.0f, 0.0f, 100.0f);
+				const FVector trace_end = character_location - FVector(0.0f, 0.0f, 500.0f);
+
+				FHitResult ground_hit;
+				FCollisionObjectQueryParams ground_objects;
+				ground_objects.AddObjectTypesToQuery(ECC_WorldStatic);
+
+				FCollisionQueryParams trace_params;
+				trace_params.AddIgnoredActor(exiting_character);
+				trace_params.AddIgnoredActor(current_letter_actor);
+
+				FVector drop_location;
+
+				if (GetWorld()->LineTraceSingleByObjectType(
+					ground_hit,
+					trace_start,
+					trace_end,
+					ground_objects,
+					trace_params))
+				{
+					drop_location = ground_hit.ImpactPoint + FVector(0.0f, 0.0f, 20.0f);
+				}
+				else
+				{
+					/** 바닥을 찾지 못하면 이탈한 캐릭터의 발밑을 사용함 **/
+					const float capsule_half_height =
+						exiting_character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+
+					drop_location = character_location
+						- FVector(0.0f, 0.0f, capsule_half_height)
+						+ FVector(0.0f, 0.0f, 20.0f);
+				}
+
+				if (!current_letter_actor->SetActorLocation(drop_location))
+				{
+					/** 이동 실패 시 기존 액터 위치에서 다시 보이게 함 **/
+					UE_LOG(LogTemp, Warning, TEXT("!! 보유자 이탈: 사직서 이동 실패. 현재 액터 위치에서 떨어뜨립니다."));
+				}
+			}
+			else
+			{
+				/** 연결 종료 시 Pawn이 이미 사라졌다면 위치를 새로 추측하지 않음 **/
+				UE_LOG(LogTemp, Warning, TEXT("!! 보유자 이탈: 캐릭터 없음. 사직서 액터의 현재 위치를 사용합니다."));
+			}
+
+			current_letter_actor->ForceNetUpdate();
+		}
+		else
+		{
+			UE_LOG(LogTemp, Error, TEXT("!! 보유자 이탈: 기존 사직서 액터를 찾지 못했습니다. 보유 상태만 해제합니다."));
+		}
+
+		/** 액터 이동 후 보유자를 해제해야 표시 갱신 시 새 위치에서 나타남 **/
+		qt_game_state->auth_set_letter_dropped();
+		qt_game_state->ForceNetUpdate();
+
+		UE_LOG(LogTemp, Log, TEXT("!! 사직서 보유자 이탈. PlayerId: %d / 상태: Dropped / 위치: %s"),
+			exiting_player_state->GetPlayerId(),
+			*GetNameSafe(current_letter_actor));
+	}
+
 	/** 퇴장 처리 중에는 기존 시작 예약을 유지하지 않음 **/
 	if (GetWorldTimerManager().IsTimerActive(start_timer_handle))
 	{
@@ -92,7 +174,7 @@ void AQTGameMode::Logout(AController* Exiting)
 	 * 퇴장 직후 PlayerArray 갱신 시점에 의존하지 않도록
 	 * 다음 틱에 남은 플레이어들의 준비 상태를 다시 확인함.
 	 */
-	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+	qt_game_state = GetGameState<AQTGameState>();
 	if (HasAuthority() && IsValid(qt_game_state)
 		&& qt_game_state->get_match_phase() == EQTMatchPhase::WaitingToStart)
 	{
@@ -1069,6 +1151,9 @@ bool AQTGameMode::try_pick_letter(
 	{
 		return false;
 	}
+
+	/** 같은 액터를 낙하 위치로 옮길 때 위치가 클라이언트에도 전달되도록 함 **/
+	in_letter_actor->SetReplicateMovement(true);
 
 	qt_game_state->auth_set_letter_held(qt_player_state);
 	letter_actor = in_letter_actor;

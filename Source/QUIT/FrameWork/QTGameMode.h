@@ -43,7 +43,7 @@ public:
 	/** 플레이어 입장 후 현재 인원과 매치 시작 조건을 확인 **/
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 
-	/** 플레이어가 나가면 시작 예약을 취소하고 남은 인원을 다시 확인 **/
+	/** 플레이어가 나가면 보유 중인 사직서를 떨어뜨리고, 시작 예약과 남은 인원을 다시 확인 **/
 	virtual void Logout(AController* Exiting) override;
 
 	/** 서버에서 플레이어 폰을 만든 뒤 사직서 줍기 신호를 연결함 **/
