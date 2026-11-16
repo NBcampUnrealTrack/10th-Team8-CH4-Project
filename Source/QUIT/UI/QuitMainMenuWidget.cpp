@@ -1,6 +1,7 @@
 // QuitMainMenuWidget.cpp
 #include "UI/QuitMainMenuWidget.h"
 #include "UI/QuitNicknameSubsystem.h"        // 맵이 바뀌어도 닉네임이 남게
+#include "FrameWork/QTGameInstance.h"         // 성은님 GameInstance 닉네임도 같은 값으로 맞추려고 (성은님 파트)
 #include "Engine/GameInstance.h"
 #include "Components/Button.h"
 #include "Components/EditableTextBox.h"
@@ -212,6 +213,14 @@ void UQuitMainMenuWidget::RememberNickname(const FString& Nickname) const
 		{
 			NicknameSubsystem->SetNickname(Nickname);
 		}
+	}
+
+	// 성은님 GameInstance에도 같은 닉네임을 넣는다. 방장은 GameMode가, 참가자는 PlayerState가 이 값을 서버에 보낸다.
+	// 안 넣으면 GameInstance가 시작할 때 만든 랜덤 닉네임이 가서, 순서에 따라 메뉴에서 쓴 이름이 덮인다.
+	// (메뉴 맵에는 QT 게임 상태가 없어서 저장만 된다. 성은님 쪽 주석에도 메뉴에서 이걸 부르면 된다고 되어 있다)
+	if (UQTGameInstance* QTGameInstance = GetGameInstance<UQTGameInstance>())
+	{
+		QTGameInstance->set_nickname(Nickname);
 	}
 }
 
