@@ -15,6 +15,8 @@
 class UQuitHUDWidget;
 class UQuitNameplateComponent;
 class UQuitNameplateWidget;
+class UQuitMissionMarkerComponent;
+class UQuitMissionMarkerWidget;
 class UWidget;
 class UTexture2D;
 class UItemDefinition;
@@ -74,7 +76,7 @@ struct FQuitLobbyMember
 	미션은 미션 쪽 E 판정과, 아이템 · 사직서는 캐릭터 줍기 판정과 같은 규칙으로 골라서 "외곽선이 켜진 물건 = E를 누르면 실행되는 것"이 되게 한다.
   - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
 	들어옴 · 나감 · 준비를 로비 소식으로 한 줄씩 남긴다. 경기가 시작되면 로비를 닫는다.
-	준비 상태는 아직 서버 쪽 값이 없어서 IsPlayerReady · HandleLobbyReadyClicked 두 함수만 나중에 성은님 코드와 연결하면 된다.
+	준비 상태는 서버가 바꿔서 복제하는 PlayerState의 준비 값(성은님 파트 is_ready)을 읽고, 준비 버튼은 server_set_ready로 서버에 보낸다.
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -169,6 +171,27 @@ protected:
 	 *  캐릭터 키에 맞춰 BP_QuitHUD에서 조절한다. (캐릭터 BP에 직접 붙인 명찰은 그 컴포넌트 위치를 따른다) */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Nameplate")
 	float NameplateHeight = 120.f;
+
+	/** 미션 물건 위 화살표 위젯. BP_QuitHUD에서 WBP_HUD_MissionMarker를 넣는다. 비워 두면 화살표를 쓰지 않는다.
+	 *  미션 액터마다 이 컴퓨터에서만 보이는 화살표 컴포넌트(QuitMissionMarkerComponent)를 붙인다. (명찰과 같은 방법. 미션 BP는 안 고침) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|MissionMarker")
+	TSubclassOf<UQuitMissionMarkerWidget> MissionMarkerWidgetClass;
+
+	/** 내 캐릭터가 이 거리(cm) 안이면 화살표가 진하게 보인다. (600 = 6m) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|MissionMarker", meta = (ClampMin = "0.0"))
+	float MissionMarkerShowDistance = 600.f;
+
+	/** 이 거리(cm)부터 화살표를 숨긴다. ShowDistance와 이 거리 사이에서는 점점 흐려진다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|MissionMarker", meta = (ClampMin = "0.0"))
+	float MissionMarkerHideDistance = 900.f;
+
+	/** 미션 물건 맨 위에서 화살표 끝까지 띄울 높이(cm) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|MissionMarker")
+	float MissionMarkerGap = 30.f;
+
+	/** 미션 액터에 보이는 메시가 하나도 없을 때(범위만 있는 미션) 액터 위치에서 띄울 높이(cm) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|MissionMarker")
+	float MissionMarkerFallbackHeight = 120.f;
 
 	/** 아이템 DA의 Icon이 비어 있을 때 인벤토리 칸에 대신 보여 줄 그림. BP_QuitHUD에서 Icon_Unknown을 넣는다.
 	 *  비워 두면 아이콘 없는 아이템을 주웠을 때 칸이 빈 것처럼 보인다. (들고 있는데 안 보이면 Q를 눌러야 하는지 모름) */
@@ -283,15 +306,14 @@ private:
 	/** 로비를 닫을 때(경기 시작) 기억해 둔 로비 값 · 소식을 비운다. */
 	void ResetLobby();
 
-	/** 이 플레이어가 준비했는지.
-	 *  TODO(성은님 준비 상태): 지금은 서버 쪽 준비 값이 없어서 내 준비 버튼 상태(bLocalLobbyReady)만 내 카드에 보인다. */
+	/** 이 플레이어가 준비했는지. 서버가 바꿔서 모두에게 복제하는 준비 값(AQTPlayerState::is_ready, 성은님 파트)을 읽는다. */
 	bool IsPlayerReady(const APlayerState* PlayerState) const;
 
 	/** 로비 값 두 개가 같은지. 같으면 다시 그리지 않는다. */
 	static bool IsSameLobby(const FQuitLobbyInfo& A, const FQuitLobbyInfo& B);
 
-	/** 로비에서 "준비" / "준비 취소"를 눌렀을 때.
-	 *  TODO(성은님 준비 상태): 서버 RPC로 준비 값을 보내게 바꾼다. 지금은 내 화면에서만 바뀐다. */
+	/** 로비에서 "준비" / "준비 취소"를 눌렀을 때. 서버에 준비 값을 바꿔 달라고 보낸다. (server_set_ready)
+	 *  화면은 여기서 바꾸지 않는다. 바뀐 값이 복제되면 RefreshLobby가 모두의 화면에 반영한다. */
 	UFUNCTION()
 	void HandleLobbyReadyClicked();
 
@@ -345,6 +367,15 @@ private:
 
 	/** 캐릭터의 명찰 컴포넌트. 없으면 이 컴퓨터에서만 보이는 명찰을 붙여서 돌려준다. (NameplateWidgetClass가 비어 있으면 붙이지 않음) */
 	UQuitNameplateComponent* FindOrAddNameplate(APawn* Pawn) const;
+
+	/** 미션 물건 위 화살표: 미션마다 화살표를 붙이고, 지금 띄울지 알려 준다. (포스트잇 목록과 같은 규칙. 얼마나 진하게는 컴포넌트가 거리로 정함) */
+	void RefreshMissionMarkers();
+
+	/** 미션 액터의 화살표 컴포넌트. 없으면 이 컴퓨터에서만 보이는 화살표를 붙여서 돌려준다. (MissionMarkerWidgetClass가 비어 있으면 붙이지 않음) */
+	UQuitMissionMarkerComponent* FindOrAddMissionMarker(AMissionActor* Mission) const;
+
+	/** 화살표 끝이 올 자리: 미션 액터와 거기 붙은 소품의 보이는 메시를 다 감싸는 상자의 위쪽 가운데 + MissionMarkerGap */
+	FVector GetMissionMarkerLocation(AMissionActor* Mission) const;
 
 	/** 내 인벤토리 두 칸. 들고 있는 아이템이 바뀐 칸만 다시 채운다. (줍기 · Q 사용 · G 버리기) */
 	void RefreshInventory(const AQTPlayerState* MyPlayerState);
@@ -474,7 +505,4 @@ private:
 
 	/** 로비를 한 번이라도 열었는지. 열 때 이미 방에 있던 사람(나 포함)은 "들어왔어요"를 띄우지 않는다. */
 	bool bLobbyOpened = false;
-
-	/** 테스트용 내 준비 상태. 서버 쪽 준비 값이 생기기 전까지 내 화면에서만 바뀐다. */
-	bool bLocalLobbyReady = false;
 };
