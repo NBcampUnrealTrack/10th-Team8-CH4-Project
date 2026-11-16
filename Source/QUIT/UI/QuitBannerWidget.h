@@ -64,6 +64,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0.1"))
 	float PopScale = 1.3f;
 
+	/** 배너가 뜰 때 소리. 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> ShowSound;
+
 	/** 디자이너 미리보기에서 배너를 보여 줄지. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	bool bPreviewShown = true;

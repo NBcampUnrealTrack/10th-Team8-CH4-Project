@@ -1,5 +1,6 @@
 // QuitMenuWidget.cpp
 #include "UI/QuitMenuWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "UI/QuitSettingsWidget.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
@@ -76,13 +77,32 @@ void UQuitMenuWidget::NativePreConstruct()
 
 void UQuitMenuWidget::OpenMenu()
 {
+	// 이미 열려 있으면 소리 · 움직임은 다시 안 낸다.
+	const bool bWasOpen = bOpen;
+	if (!bWasOpen)
+	{
+		PlayUISound(OpenSound);
+	}
 	bOpen = true;
 	ShowPanel(EQuitMenuPanel::None);
 	ShowWidget();
+
+	// 닫혀 있다가 열릴 때: 어두운 배경과 함께 밝아지고, 왼쪽 서류철이 왼쪽에서 밀려 들어와 살짝 튕긴다.
+	if (!bWasOpen)
+	{
+		PlayMotion(this, 0.15f, 0.f, 1.f, FVector2D::ZeroVector, 0.f);
+		PlayMotion(MenuPanel, 0.24f, 0.f, 1.f, FVector2D(-48.f, 0.f), 0.f, EQuitMotionEase::OutBack);
+	}
 }
 
 void UQuitMenuWidget::CloseMenu()
 {
+	// 열려 있을 때만 닫는 소리 (결과 화면 · 로비를 띄울 때 HUD가 닫힌 메뉴를 한 번 더 닫으면 조용히)
+	if (bOpen)
+	{
+		PlayUISound(CloseSound);
+	}
+
 	// 먼저 닫힌 상태로 바꾼 뒤 오른쪽을 비운다. (설정 창이 열려 있었으면 볼륨 저장 · 적용 안 한 화면 설정 버리기)
 	bOpen = false;
 	ShowPanel(EQuitMenuPanel::None);
@@ -198,6 +218,13 @@ void UQuitMenuWidget::HandleConfirmOkClicked()
 
 void UQuitMenuWidget::ShowPanel(EQuitMenuPanel Panel)
 {
+	// 메뉴가 열려 있는 동안 오른쪽이 바뀌면 종이 소리. (메뉴 자체를 열고 닫을 때는 OpenMenu · CloseMenu가 낸다)
+	const bool bPanelChanged = bOpen && Panel != CurrentPanel;
+	if (bPanelChanged)
+	{
+		PlayUISound(Panel != EQuitMenuPanel::None ? OpenSound : CloseSound);
+	}
+
 	// 설정 창: 닫을 때 볼륨 저장 · 적용 안 한 화면 설정 버리기는 설정 창이 한다.
 	if (SettingsWidget)
 	{
@@ -247,6 +274,19 @@ void UQuitMenuWidget::ShowPanel(EQuitMenuPanel Panel)
 	SetItemSelected(SettingsButton, SettingsNormalStyle, Panel == EQuitMenuPanel::Settings);
 	SetItemSelected(LeaveButton, LeaveNormalStyle, Panel == EQuitMenuPanel::LeaveConfirm);
 	SetItemSelected(QuitGameButton, QuitGameNormalStyle, Panel == EQuitMenuPanel::QuitConfirm);
+
+	// 오른쪽 신청서(설정 창 · 확인 카드)가 새로 열리면 오른쪽에서 밀려 들어온다. 닫을 때는 바로 사라진다.
+	if (bPanelChanged)
+	{
+		if (Panel == EQuitMenuPanel::Settings)
+		{
+			PlayMotion(SettingsWidget, 0.2f, 0.f, 1.f, FVector2D(56.f, 0.f), 0.f);
+		}
+		else if (bConfirm)
+		{
+			PlayMotion(ConfirmCard, 0.22f, 0.f, 1.f, FVector2D(56.f, 0.f), 0.f, EQuitMotionEase::OutBack);
+		}
+	}
 
 	CurrentPanel = Panel;
 

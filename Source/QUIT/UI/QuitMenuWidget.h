@@ -100,6 +100,10 @@ protected:
 
 	// ---------- 왼쪽 메뉴 ----------
 
+	/** 왼쪽 서류철 전체. 메뉴가 열릴 때 왼쪽에서 밀려 들어온다. 없으면 화면 전체만 밝아진다. (WBP 안 이름: MenuPanel) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> MenuPanel;
+
 	/** 계속하기 (WBP 안 이름: ContinueButton) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> ContinueButton;
@@ -195,6 +199,16 @@ protected:
 	/** 고른 메뉴 버튼 모양 (파란 테두리). 안 고른 버튼은 WBP에 꾸며 둔 모양 그대로 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI|Style", meta = (EditCondition = "bSwapSelectedStyle"))
 	FButtonStyle SelectedItemStyle;
+
+	// ---------- 소리 (비워 두면 소리 없음) ----------
+
+	/** 메뉴 · 오른쪽 신청서(설정 창 · 확인 카드)가 열릴 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> OpenSound;
+
+	/** 메뉴 · 오른쪽 신청서가 닫힐 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> CloseSound;
 
 	// ---------- 디자이너 미리보기 (게임에는 영향 없음) ----------
 

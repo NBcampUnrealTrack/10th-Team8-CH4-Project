@@ -1,5 +1,6 @@
 // QuitGameLogWidget.cpp
 #include "UI/QuitGameLogWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 
 void UQuitGameLogWidget::NativePreConstruct()
 {
@@ -34,6 +35,10 @@ void UQuitGameLogWidget::AddLog(const FQuitLogEntry& Entry)
 		Entries.SetNum(MaxRows);
 	}
 	Refresh();
+	PlayUISound(AddSound);
+
+	// 새 로그(맨 위 줄)는 왼쪽에서 밀려 들어온다. 줄마다 흐린 정도(투명도)가 정해져 있어서 자리만 움직인다.
+	PlayMotion(Row1, 0.24f, 0.f, 1.f, FVector2D(-40.f, 0.f), -1.f);
 }
 
 void UQuitGameLogWidget::ClearLog()

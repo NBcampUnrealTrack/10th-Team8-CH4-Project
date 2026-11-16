@@ -37,4 +37,12 @@ protected:
 	/** 경고 글자색 (빨강) */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FLinearColor WarningColor = FLinearColor(1.f, 0.3f, 0.25f);
+
+	/** 남은 시간이 WarningSeconds 아래로 처음 내려갈 때 한 번 내는 소리 (퇴근 1분 전 알람). 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> WarningSound;
+
+private:
+	/** 지난번에 경고색이었는지. 평소 → 경고로 바뀌는 순간에만 소리를 낸다. */
+	bool bWasWarning = false;
 };
