@@ -49,6 +49,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Gauge")
 	double get_quit_ready_time() const;
 
+	// 서버에서 이탈 당시 게이지와 최초 100 도달 시각만 복원한다.
+	bool auth_restore_reconnect_progress(int32 in_gauge, bool in_quit_ready, double in_quit_ready_time);
+
 	/** 서버 전용. 빈 칸에 일반 또는 미션 아이템 하나를 저장함 **/
 	bool auth_store_item(UItemDefinition* in_item_definition, AItemPickup* in_source_pickup = nullptr);
 
@@ -96,12 +99,19 @@ public:
 		FTransform& out_spawn_transform
 	);
 
+	// 서버 GameMode가 Logout에서 등록된 식별값을 조회한다.
+	const FString& auth_get_reconnect_id() const;
+
 protected:
 	/** 서버 전용 RPC. 소유 클라이언트가 고른 닉네임을 서버에 전달함 **/
 	UFUNCTION(Server, Reliable)
 	void server_set_nickname(const FString& in_nickname);
 
-	/** 서버,클라: 게이지 변경을 GameState로. 서버는 변경 직후 직접 호출 **/
+	// 소유 클라이언트가 이번 실행의 식별값을 서버에 제출한다.
+	UFUNCTION(Server, Reliable)
+	void server_submit_reconnect_id(const FString& in_reconnect_id);
+
+	/** 서버,클라: 게이지 변경을 GameState로. 서버는 변경 직후 직 호출 **/
 	UFUNCTION()
 	void on_rep_anger_gauge();
 
@@ -115,7 +125,6 @@ protected:
 
 	UFUNCTION()
 	void on_rep_ready();
-
 
 	/** 서버 변경, 클라이언트에 복제하는 누적 게이지 **/
 	UPROPERTY(ReplicatedUsing = on_rep_anger_gauge)
@@ -156,4 +165,10 @@ protected:
 
 	/** 클라 로컬. 초기화가 여러 번 호출되어도 닉네임 요청은 한 번만 보냄 **/
 	bool nickname_submission_sent = false;
+
+	// 서버에서 최초 닉네임 제출과 경기 중 변경 요청을 구분한다.
+	bool initial_nickname_submitted = false;
+
+	// 서버에 등록된 식별값. 복제하거나 로그에 출력하지 않는다.
+	FString server_reconnect_id;
 };

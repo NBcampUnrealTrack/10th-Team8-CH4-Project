@@ -2,6 +2,7 @@
 
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/Guid.h"
 #include "QTGameInstance.h"
 #include "QTGameMode.h"
 #include "QTGameState.h"
@@ -41,7 +42,6 @@ void AQTPlayerState::submit_local_nickname(const FString& in_nickname)
 
 void AQTPlayerState::server_set_ready_Implementation(bool in_ready)
 {
-
 	UE_LOG(LogTemp, Warning, TEXT("!! READY RPC 진입. PlayerId: %d / 요청: %s / 서버권한: %s"),
 		GetPlayerId(), in_ready ? TEXT("true") : TEXT("false"), HasAuthority() ? TEXT("true") : TEXT("false"));
 
@@ -69,12 +69,10 @@ void AQTPlayerState::server_set_ready_Implementation(bool in_ready)
 	UE_LOG(LogTemp, Warning, TEXT("!! READY 서버 변경. PlayerId: %d / 이름: %s / ready: %s"),
 		GetPlayerId(), *GetPlayerName(), ready ? TEXT("true") : TEXT("false"));
 
-
 	ForceNetUpdate();
 
 	UE_LOG(LogTemp, Log, TEXT("!! 준비 상태 변경. PlayerId: %d / 준비: %s"),
-		GetPlayerId(),
-		ready ? TEXT("O") : TEXT("X"));
+		GetPlayerId(), ready ? TEXT("O") : TEXT("X"));
 
 	qt_game_mode->notify_player_ready_changed();
 }
@@ -84,7 +82,6 @@ void AQTPlayerState::on_rep_ready()
 	UE_LOG(LogTemp, Warning, TEXT("!! READY 클라이언트 수신. PlayerId: %d / 이름: %s / ready: %s"),
 		GetPlayerId(), *GetPlayerName(), ready ? TEXT("true") : TEXT("false"));
 }
-
 
 bool AQTPlayerState::is_ready() const
 {
@@ -128,6 +125,13 @@ void AQTPlayerState::ClientInitialize(AController* in_controller)
 	submit_local_nickname(local_nickname);
 
 	UE_LOG(LogTemp, Log, TEXT("!! 닉네임 전송 요청: %s"), *local_nickname);
+
+	// 닉네임과 별도로 이번 실행의 식별값을 제출한다.
+	const FString& local_reconnect_id = qt_game_instance->get_reconnect_id();
+	if (!local_reconnect_id.IsEmpty())
+	{
+		server_submit_reconnect_id(local_reconnect_id);
+	}
 }
 
 void AQTPlayerState::server_set_nickname_Implementation(const FString& in_nickname)
@@ -148,13 +152,16 @@ void AQTPlayerState::server_set_nickname_Implementation(const FString& in_nickna
 
 	AQTGameState* qt_game_state = GetWorld() ? GetWorld()->GetGameState<AQTGameState>() : nullptr;
 
-	if (!IsValid(qt_game_state) || qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart)
+	// 경기 중에도 새 PlayerState의 최초 닉네임 제출 한 번은 허용한다.
+	if (!IsValid(qt_game_state)
+		|| (qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart
+			&& (qt_game_state->get_match_phase() != EQTMatchPhase::Playing || initial_nickname_submitted)))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("!! 변경 거부: 대기실이 아닙니다."));
 		return;
 	}
 
-	/** 접속 URL의 Name 옵션에서 문제가 될 문자와 공백을 제거함 **/
+	/** 속 URL의 Name 옵션에서 문제가 될 문자와 공백을 제거함 **/
 	FString sanitized_nickname;
 	sanitized_nickname.Reserve(FMath::Min(in_nickname.Len(), 20));
 
@@ -175,11 +182,68 @@ void AQTPlayerState::server_set_nickname_Implementation(const FString& in_nickna
 	}
 
 	SetPlayerName(sanitized_nickname);
+	initial_nickname_submitted = true;
 	ForceNetUpdate();
 
 	UE_LOG(LogTemp, Log, TEXT("!! 닉네임 반영. PlayerId: %d / 이름: %s"),
-		GetPlayerId(),
-		*sanitized_nickname);
+		GetPlayerId(), *sanitized_nickname);
+}
+
+// 소유한 PlayerState에서 보낸 유효한 실행 식별값만 GameMode에 등록한다.
+void AQTPlayerState::server_submit_reconnect_id_Implementation(const FString& in_reconnect_id)
+{
+	if (!HasAuthority() || !server_reconnect_id.IsEmpty() || in_reconnect_id.Len() != 32)
+	{
+		return;
+	}
+
+	FGuid parsed_id;
+	if (!FGuid::Parse(in_reconnect_id, parsed_id) || !parsed_id.IsValid())
+	{
+		return;
+	}
+
+	APlayerController* owner_controller = Cast<APlayerController>(GetOwner());
+	AQTGameMode* qt_game_mode = GetWorld() ? GetWorld()->GetAuthGameMode<AQTGameMode>() : nullptr;
+
+	if (!IsValid(owner_controller) || owner_controller->GetPlayerState<AQTPlayerState>() != this || !IsValid(qt_game_mode))
+	{
+		return;
+	}
+
+	if (qt_game_mode->register_reconnect_player(this, in_reconnect_id))
+	{
+		server_reconnect_id = in_reconnect_id;
+	}
+}
+
+const FString& AQTPlayerState::auth_get_reconnect_id() const
+{
+	return server_reconnect_id;
+}
+
+// 아이템·버프·사직서는 건드리지 않고 게이지 관련 값만 복원한다.
+bool AQTPlayerState::auth_restore_reconnect_progress(int32 in_gauge, bool in_quit_ready, double in_quit_ready_time)
+{
+	if (!HasAuthority() || in_gauge < 0 || in_gauge > 100
+		|| (in_quit_ready && (in_gauge != 100 || in_quit_ready_time < 0.0))
+		|| (!in_quit_ready && (in_gauge == 100 || in_quit_ready_time >= 0.0)))
+	{
+		return false;
+	}
+
+	anger_gauge = in_gauge;
+	quit_ready = in_quit_ready;
+	quit_ready_time = in_quit_ready_time;
+
+	on_rep_anger_gauge();
+	if (quit_ready)
+	{
+		on_rep_quit_ready();
+	}
+
+	ForceNetUpdate();
+	return true;
 }
 
 void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
@@ -202,9 +266,7 @@ void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
 	on_rep_anger_gauge();
 
 	UE_LOG(LogTemp, Log, TEXT("!! 게이지 증가. PlayerId: %d / %d -> %d"),
-		GetPlayerId(),
-		old_gauge,
-		anger_gauge);
+		GetPlayerId(), old_gauge, anger_gauge);
 
 	/** 처음 100에 도달했을 때만 퇴사 가능 시각을 기록한다 **/
 	if (anger_gauge == 100 && !quit_ready)

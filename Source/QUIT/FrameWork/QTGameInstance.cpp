@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/Guid.h"
 #include "QTGameState.h"
 #include "QTPlayerState.h"
 
@@ -141,6 +142,9 @@ void UQTGameInstance::Init()
 	nickname = FString::Printf(TEXT("%s%d"), *selected_name, random_number);
 	room_entry_requested = false;
 
+	// 맵 이동에는 유지되지만 게임을 다시 실행하면 새 값이 만들어진다.
+	reconnect_id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+
 	UE_LOG(LogTemp, Log, TEXT("!! 닉네임 생성: %s"), *nickname);
 }
 
@@ -187,6 +191,12 @@ void UQTGameInstance::set_nickname(const FString& in_nickname)
 FString UQTGameInstance::get_nickname() const
 {
 	return nickname;
+}
+
+// 식별값 자체는 UI에 표시하거나 로그에 출력하지 않는다.
+const FString& UQTGameInstance::get_reconnect_id() const
+{
+	return reconnect_id;
 }
 
 bool UQTGameInstance::host_room()

@@ -86,6 +86,30 @@ void AQTGameMode::Logout(AController* Exiting)
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
 	AQTPlayerState* exiting_player_state = Exiting ? Exiting->GetPlayerState<AQTPlayerState>() : nullptr;
 
+	// 기존 PlayerState가 사라지기 전에 서버에 게이지 기록을 남긴다.
+	if (HasAuthority() && IsValid(qt_game_state) && IsValid(exiting_player_state))
+	{
+		const FString reconnect_id = exiting_player_state->auth_get_reconnect_id();
+
+		if (!reconnect_id.IsEmpty())
+		{
+			if (qt_game_state->get_match_phase() == EQTMatchPhase::Playing)
+			{
+				FQTReconnectProgress progress;
+				progress.anger_gauge = exiting_player_state->get_anger_gauge();
+				progress.quit_ready = exiting_player_state->is_quit_ready();
+				progress.quit_ready_time = exiting_player_state->get_quit_ready_time();
+				progress.player_name = exiting_player_state->GetPlayerName();
+				pending_reconnect_progress.Add(reconnect_id, progress);
+
+				UE_LOG(LogTemp, Log, TEXT("!! 속 기록 저장. PlayerId: %d / 게이지: %d"),
+					exiting_player_state->GetPlayerId(), progress.anger_gauge);
+			}
+
+			active_reconnect_players.Remove(reconnect_id);
+		}
+	}
+
 	if (HasAuthority() && IsValid(qt_game_state)
 		&& qt_game_state->get_match_phase() == EQTMatchPhase::Playing
 		&& qt_game_state->get_letter_state() == EQTLetterState::Held
@@ -180,6 +204,59 @@ void AQTGameMode::Logout(AController* Exiting)
 	{
 		GetWorldTimerManager().SetTimerForNextTick(this, &AQTGameMode::try_start_match);
 	}
+}
+
+// 등록된 이탈 기록이 있으면 새 PlayerState에 게이지만 복원한다.
+bool AQTGameMode::register_reconnect_player(AQTPlayerState* in_player, const FString& in_reconnect_id)
+{
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
+	if (!HasAuthority() || !IsValid(in_player) || in_reconnect_id.IsEmpty()
+		|| !IsValid(qt_game_state) || in_player->GetWorld() != GetWorld()
+		|| !qt_game_state->PlayerArray.Contains(in_player)
+		|| (qt_game_state->get_match_phase() != EQTMatchPhase::WaitingToStart
+			&& qt_game_state->get_match_phase() != EQTMatchPhase::Playing))
+	{
+		return false;
+	}
+
+	if (TWeakObjectPtr<AQTPlayerState>* active_player = active_reconnect_players.Find(in_reconnect_id))
+	{
+		if (IsValid(active_player->Get()) && active_player->Get() != in_player)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("!! 속 등록 거부: 이미 연결 중인 식별값입니다."));
+			return false;
+		}
+	}
+
+	// 기록 복원은 경기 진행 중일 때만 한다.
+	if (qt_game_state->get_match_phase() == EQTMatchPhase::Playing)
+	{
+		if (FQTReconnectProgress* progress = pending_reconnect_progress.Find(in_reconnect_id))
+		{
+			if (!in_player->auth_restore_reconnect_progress(
+				progress->anger_gauge, progress->quit_ready, progress->quit_ready_time))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("!! 속 게이지 복원 실패. PlayerId: %d"), in_player->GetPlayerId());
+				return false;
+			}
+
+			// 이전 이름으로 맞춘다. 이름 자체를 복원 키로 사용하지 않는다.
+			if (!progress->player_name.IsEmpty())
+			{
+				in_player->SetPlayerName(progress->player_name);
+				in_player->ForceNetUpdate();
+			}
+
+			UE_LOG(LogTemp, Log, TEXT("!! 속 게이지 복원. PlayerId: %d / 게이지: %d"),
+				in_player->GetPlayerId(), progress->anger_gauge);
+
+			pending_reconnect_progress.Remove(in_reconnect_id);
+		}
+	}
+
+	active_reconnect_players.Add(in_reconnect_id, in_player);
+	return true;
 }
 
 void AQTGameMode::RestartPlayer(AController* NewPlayer)
@@ -991,6 +1068,9 @@ void AQTGameMode::start_match()
 			TEXT("!! 매치 시작 취소: 현재 인원이 부족하거나 전원 준비가 아닙니다."));
 		return;
 	}
+
+	// 이전 판에 남아 있던 이탈 기록은 새 매치로 넘기지 않는다.
+	pending_reconnect_progress.Empty();
 
 	const double start_server_time = qt_game_state->GetServerWorldTimeSeconds();
 
