@@ -71,7 +71,15 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FLinearColor MyTextColor = FLinearColor(FColor(42, 30, 0));
 
+	/** 사직서 상황이 바뀔 때 소리 (나타남 · 누가 주움 · 떨어짐). 내가 주웠을 때는 배너가 소리를 내서 여기선 안 낸다. 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> AlertSound;
+
 private:
-	/** 문장 · 바탕색 · 글자색을 한 번에 바꾸고, 숨겨져 있었으면 다시 보이게 한다. */
-	void ApplyAlert(const FString& Message, bool bIsMine);
+	/** 문장 · 바탕색 · 글자색을 한 번에 바꾸고, 숨겨져 있었으면 다시 보이게 한다.
+	 *  SoundKey가 지난번과 다르면(상황이 바뀌었으면) 소리를 낸다. HUD 매니저가 0.1초마다 불러도 같은 상황이면 조용하다. */
+	void ApplyAlert(const FString& Message, bool bIsMine, const FString& SoundKey);
+
+	/** 지난번 알림의 SoundKey ("appeared" · "floor" · "holder:이름" · "mine") */
+	FString LastSoundKey;
 };

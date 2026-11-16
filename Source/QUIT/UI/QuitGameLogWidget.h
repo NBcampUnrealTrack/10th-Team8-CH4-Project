@@ -53,6 +53,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0", ClampMax = "0.2"))
 	float FadePerRow = 0.06f;
 
+	/** 로그가 한 줄 들어올 때 소리 (영수증 찍히는 소리). 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> AddSound;
+
 private:
 	/** Entries 내용대로 Row1 ~ Row5를 다시 채운다. */
 	void Refresh();

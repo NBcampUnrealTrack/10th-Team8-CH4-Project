@@ -108,6 +108,27 @@ protected:
 	/** 떠 있는 동안 매 프레임 "N초 뒤" 숫자를 줄인다. (숨어 있으면 불리지 않는다) */
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
+	/** 도장이 카드에 닿는 순간: 쾅 소리 + 살짝 튕김 + 카드가 눌리듯 흔들린다. */
+	virtual void OnMotionFinished(UWidget* Target) override;
+
+	// ---------- 등장 움직임 (없어도 된다. 있으면 차례로 올라온다) ----------
+
+	/** 왼쪽 사원증 카드 전체 (WBP 안 이름: Card) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Card;
+
+	/** 오른쪽 순위표 전체 (WBP 안 이름: RankPanel) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> RankPanel;
+
+	/** 아래 줄 (안내 · 버튼) (WBP 안 이름: BottomBar) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> BottomBar;
+
+	/** 위쪽 색종이 (WBP 안 이름: Confetti) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Confetti;
+
 	/** 제목 "퇴사 성공!" / "전원 야근 확정" (WBP 안 이름: TitleText) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> TitleText;
@@ -256,6 +277,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText UnknownCountText = FText::FromString(TEXT("-"));
 
+	/** 결과 화면이 뜰 때 소리. 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> ShowSound;
+
+	/** 퇴사 성공 화면에서 "퇴사 승인" 도장이 찍힐 때 소리. 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> StampSound;
+
 	/** 디자이너 미리보기: 결과 화면 보이기. WBP_HUD에 놓은 것은 꺼 둔다. (게임에는 영향 없음) */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI|Preview")
 	bool bPreviewOpen = true;
@@ -287,6 +316,9 @@ private:
 
 	/** 지금 떠 있는지 */
 	bool bShown = false;
+
+	/** 도장이 떨어지는 중이면 true. 닿는 순간(OnMotionFinished) 소리를 한 번만 내고 끈다. */
+	bool bStampLanding = false;
 
 	/** 로비로 돌아가는 시각(World 시간). 0이면 카운트다운 없음 */
 	double ReturnAtTime = 0.0;

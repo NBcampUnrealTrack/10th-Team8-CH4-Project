@@ -101,6 +101,14 @@ protected:
 	/** 창 바탕이나 창 밖을 눌렀을 때 클릭을 여기서 끝낸다. (게임으로 안 넘김) */
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
+	/** 가운데 창 전체. 열릴 때 살짝 작게 있다가 톡 튀어나온다. 없어도 된다. (WBP 안 이름: Window) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Window;
+
+	/** 창 뒤 그림자. 창과 같이 움직인다. 없어도 된다. (WBP 안 이름: ShadowBox) */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> ShadowBox;
+
 	/** 왼쪽 목록 맨 위, 지금 대화 중인 상대 이름 (WBP 안 이름: PartnerNameText) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> PartnerNameText;
@@ -170,6 +178,24 @@ protected:
 	/** 빈 점 테두리 두께 (시안 2) */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "0.0"))
 	float DotRingWidth = 2.f;
+
+	// ---------- 소리 (비워 두면 소리 없음) ----------
+
+	/** 메신저 창이 열릴 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> OpenSound;
+
+	/** 상대 말풍선이 올 때 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> MessageSound;
+
+	/** 내 답장 말풍선이 붙을 때 (답장 줄은 버튼이 아니라서 누를 때 소리가 따로 없다) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> SendSound;
+
+	/** 부장 접근 띠가 처음 뜰 때 (거리 숫자만 바뀔 때는 안 낸다) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> WarningSound;
 
 	/** 디자이너 미리보기: 창을 보이게. WBP_HUD에 놓은 창은 꺼 두면 HUD 디자이너를 안 가린다. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")

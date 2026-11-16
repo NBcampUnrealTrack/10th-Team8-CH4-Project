@@ -25,6 +25,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
+#include "Components/InputComponent.h"        // 순위 칸 키(Tab)를 HUD가 직접 받으려고
 
 // 이 파일 안에서만 쓰는 도우미
 namespace
@@ -33,6 +34,41 @@ namespace
 	FString FloorText(int32 FloorIndex)
 	{
 		return FloorIndex == 0 ? FString(TEXT("지하 1층")) : FString::Printf(TEXT("%d층"), FloorIndex);
+	}
+
+	// 같은 번호 미션이 한 층에 여러 개일 때(업무전화 · 엘리베이터 미션) 포스트잇에 남길 줄의 순서.
+	// 지금 할 수 있는 것을 먼저: 지금 가능 > 열림(작은 글씨 없음) > 열림(누가 하는 중 · 아이템 필요) > 완료
+	int32 TodoEntryRank(const FQuitTodoEntry& Entry)
+	{
+		switch (Entry.State)
+		{
+		case EQuitTodoState::Ready:
+			return 0;
+		case EQuitTodoState::Open:
+			return Entry.SubText.IsEmpty() ? 1 : 2;
+		default:
+			return 3;
+		}
+	}
+
+	// A가 B보다 포스트잇에 남길 만한 줄인지
+	bool IsBetterTodoEntry(const FQuitTodoEntry& A, const FQuitTodoEntry& B)
+	{
+		const int32 RankA = TodoEntryRank(A);
+		const int32 RankB = TodoEntryRank(B);
+		if (RankA != RankB)
+		{
+			return RankA < RankB;
+		}
+
+		// 둘 다 완료면 더 빨리 다시 열리는 쪽. 남은 시간을 모르면(0) 뒤로 보낸다.
+		if (A.State == EQuitTodoState::Done && B.State == EQuitTodoState::Done)
+		{
+			const float SecondsA = A.ReopenSeconds > 0.f ? A.ReopenSeconds : TNumericLimits<float>::Max();
+			const float SecondsB = B.ReopenSeconds > 0.f ? B.ReopenSeconds : TNumericLimits<float>::Max();
+			return SecondsA < SecondsB;
+		}
+		return false;
 	}
 }
 
@@ -55,8 +91,8 @@ AQuitHUD::AQuitHUD()
 		FLinearColor(FColor(31, 168, 152))      // 4번 청록 #1FA898
 	};
 
-	// 포스트잇에 안 넣는 미션: 엘리베이터(20 · 21), 여러 층에 있는 업무전화 · 선 끊기(22 · 23) → Tab 목록에서
-	TodoHiddenMissionNumbers = { 20, 21, 22, 23 };
+	// 포스트잇에 안 넣는 미션 번호(TodoHiddenMissionNumbers)는 기본으로 없다.
+	// 엘리베이터 · 곳곳 미션도 그 미션이 놓인 층 포스트잇에 나온다. (한 층에 같은 번호가 여러 개면 한 줄로 합침)
 }
 
 void AQuitHUD::BeginPlay()
@@ -94,6 +130,30 @@ void AQuitHUD::BeginPlay()
 	// 로비의 준비 · 나가기 버튼을 연결한다.
 	HUDWidget->OnLobbyReadyClicked.AddDynamic(this, &AQuitHUD::HandleLobbyReadyClicked);
 	HUDWidget->OnLobbyLeaveClicked.AddDynamic(this, &AQuitHUD::HandleLobbyLeaveClicked);
+
+	// Esc 메뉴의 방 나가기를 연결한다. 메뉴가 떠 있을 때 두 번째 키(End)로도 닫히게 키를 알려 준다.
+	HUDWidget->OnMenuLeaveClicked.AddDynamic(this, &AQuitHUD::HandleMenuLeaveClicked);
+	HUDWidget->SetMenuAltKey(MenuAltKey);
+
+	// Tab(RankingKey)으로 분노 게이지 순위 칸을 켜고 끈다. 키는 HUD가 직접 받는다. → 캐릭터 BP나 입력 에셋을 고치지 않아도 된다.
+	// EnableInput = 이 HUD도 내 플레이어 컨트롤러의 입력을 받게 한다. (HUD는 액터라서 입력 컴포넌트를 붙일 수 있음)
+	// bConsumeInput = false: 다른 곳(캐릭터 등)에서 같은 키를 써도 막지 않는다.
+	// 결과 화면 · 로비 · 메신저처럼 UI Only 창이 떠 있을 때는 키가 그 창으로 가서 여기까지 안 온다.
+	EnableInput(PC);
+	if (InputComponent)
+	{
+		InputComponent->BindKey(RankingKey, IE_Pressed, this, &AQuitHUD::HandleRankingPressed).bConsumeInput = false;
+		InputComponent->BindKey(RankingKey, IE_Released, this, &AQuitHUD::HandleRankingReleased).bConsumeInput = false;
+
+		// Esc(MenuKey)로 Esc 메뉴를 연다. 순위 칸과 같은 방법. (캐릭터의 IA_Menu도 Esc지만 그 알림은 아무도 안 받아서 겹치지 않는다)
+		// PIE에서는 Esc가 에디터의 플레이 중지 단축키라 게임까지 안 온다. → 두 번째 키(End)로 연다.
+		// 메뉴가 뜬 뒤에는 키보드가 메뉴로 가서(UI 전용 모드) 여기까지 안 온다. 닫는 Esc는 메뉴가 받는다.
+		InputComponent->BindKey(MenuKey, IE_Pressed, this, &AQuitHUD::HandleMenuPressed).bConsumeInput = false;
+		if (MenuAltKey.IsValid() && MenuAltKey != MenuKey)
+		{
+			InputComponent->BindKey(MenuAltKey, IE_Pressed, this, &AQuitHUD::HandleMenuPressed).bConsumeInput = false;
+		}
+	}
 
 	// 게임은 게임 조작 모드로 시작한다.
 	SetGameInputMode();
@@ -231,6 +291,12 @@ void AQuitHUD::RefreshFromGame()
 	// 2. 분노 게이지를 사직서보다 먼저: 둘이 같은 순간에 바뀌어도 배너가 맞는 문장으로 뜬다.
 	RefreshMatch(GameState);
 	RefreshMyFloor();
+
+	// Esc 메뉴가 떠 있으면 "지금 방" 인원을 다시 넣는다. (보는 중에 누가 나갈 수 있어서. 남은 시간은 RefreshMatch가 넣었다)
+	if (HUDWidget->IsMenuOpen())
+	{
+		RefreshMenuRoom(GameState);
+	}
 
 	// 머리 위 명찰은 "나"가 누군지 몰라도 된다. (내 명찰은 명찰 컴포넌트가 알아서 숨김) 그래서 내 PlayerState를 기다리기 전에 한다.
 	RefreshNameplates(GameState);
@@ -613,6 +679,95 @@ void AQuitHUD::HandleLobbyLeaveClicked()
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
 
+void AQuitHUD::HandleRankingPressed()
+{
+	// 결과 화면 · 로비 · 메신저 창이 떠 있으면 무시한다. (보통은 키가 그 창으로 가서 여기까지 오지도 않는다)
+	if (!HUDWidget || HUDWidget->IsResultShown() || HUDWidget->IsLobbyShown() || HUDWidget->IsMessengerOpen())
+	{
+		return;
+	}
+
+	if (bRankingHoldToShow)
+	{
+		HUDWidget->ShowRanking();
+	}
+	else
+	{
+		HUDWidget->ToggleRanking();
+	}
+}
+
+void AQuitHUD::HandleRankingReleased()
+{
+	// 누르는 동안만 보이는 방식일 때만 뗄 때 숨긴다.
+	if (HUDWidget && bRankingHoldToShow)
+	{
+		HUDWidget->HideRanking();
+	}
+}
+
+void AQuitHUD::HandleMenuPressed()
+{
+	// 결과 화면 · 로비 · 메신저 창이 떠 있으면 무시한다. (보통은 키가 그 창으로 가서 여기까지 오지도 않는다. 메신저의 Esc는 미션 취소)
+	if (!HUDWidget || HUDWidget->IsResultShown() || HUDWidget->IsLobbyShown() || HUDWidget->IsMessengerOpen())
+	{
+		return;
+	}
+
+	// 메뉴가 뜬 뒤에는 키가 메뉴로 가서 보통 여기에 안 온다. 혹시 오면 닫는다.
+	if (HUDWidget->IsMenuOpen())
+	{
+		HUDWidget->CloseMenu();
+		return;
+	}
+
+	// 방 정보를 먼저 넣고 연다. (열자마자 빈 칸이 보이지 않게)
+	const UWorld* World = GetWorld();
+	RefreshMenuRoom(World ? World->GetGameState<AQTGameState>() : nullptr);
+	HUDWidget->OpenMenu();
+}
+
+void AQuitHUD::HandleMenuLeaveClicked()
+{
+	if (MainMenuLevel.IsNull())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("AQuitHUD: MainMenuLevel is empty. Set it in BP_QuitHUD."));
+		return;
+	}
+
+	// 메인 메뉴 맵을 연다. 결과 화면 · 로비와 달리 언제든(테스트 맵에서도) 나갈 수 있다.
+	// 클라이언트는 방에서 나가고, 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
+}
+
+void AQuitHUD::RefreshMenuRoom(const AQTGameState* GameState)
+{
+	if (!HUDWidget)
+	{
+		return;
+	}
+
+	// QT 게임 모드가 아닌 맵(테스트 맵)에는 방이 없다. → 빈 이름을 넣어서 칸을 숨긴다.
+	if (!GameState)
+	{
+		HUDWidget->SetMenuRoom(FText::GetEmpty(), 0, LobbyMaxPlayers);
+		return;
+	}
+
+	// 인원 = 지금 방에 있는 사람 수 (로비 인원과 같은 규칙: 봇은 안 셈)
+	int32 PlayerCount = 0;
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (PlayerState && !PlayerState->IsABot())
+		{
+			++PlayerCount;
+		}
+	}
+
+	// 방 이름은 결과 화면 · 로비와 같은 "방장 닉네임 + 의 방". 방장을 아직 못 찾으면 빈 글자 → 칸을 숨긴다.
+	HUDWidget->SetMenuRoom(MakeRoomName(GameState), PlayerCount, LobbyMaxPlayers);
+}
+
 void AQuitHUD::RefreshMyFloor()
 {
 	// 층 위치를 안 넣었으면(FloorCenters가 비어 있음) 층은 테스트 키에 맡긴다.
@@ -677,6 +832,10 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 		Entry.SeatColor = GetSeatColor(GetSeatNumber(GameState, PlayerState));
 		Entry.bIsMe = (QTPlayerState == MyPlayerState);
 		Entry.bHasLetter = (QTPlayerState == Holder);
+
+		// 스턴: 명찰과 같은 값(캐릭터 파트의 IsStunned). 순위 칸에 "스턴" 꼬리표
+		const AQUITCharacter* Character = Cast<AQUITCharacter>(PlayerState->GetPawn());
+		Entry.bIsStunned = Character && Character->IsStunned();
 		Ranking.Add(Entry);
 	}
 
@@ -867,6 +1026,12 @@ void AQuitHUD::RefreshNameplates(const AQTGameState* GameState)
 			continue;
 		}
 
+		// 셔츠 색 = 명찰 · 사원증과 같은 자리 색 (캐릭터 파트 SetShirtColor)
+		if (AQUITCharacter* QuitCharacter = Cast<AQUITCharacter>(Pawn))
+		{
+			QuitCharacter->SetShirtColor(GetSeatColor(GetSeatNumber(GameState, PlayerState)));
+		}
+
 		// 명찰 위젯은 명찰 컴포넌트가 시작할 때 만든다. 아직 없으면 다음 갱신 때 채운다.
 		const UQuitNameplateComponent* NameplateComponent = FindOrAddNameplate(Pawn);
 		UQuitNameplateWidget* Nameplate = NameplateComponent ? NameplateComponent->GetNameplate() : nullptr;
@@ -999,7 +1164,7 @@ void AQuitHUD::RefreshTodoList(const AQTPlayerState* MyPlayerState)
 			MissionReopenAt.Remove(Key);
 		}
 
-		// 내가 있는 층의 미션만. 엘리베이터 · 공용 미션과 설정이 안 된 미션(이름 없음)은 뺀다.
+		// 내가 있는 층의 미션만. 설정이 안 된 미션(이름 없음)과 TodoHiddenMissionNumbers에 넣은 번호는 뺀다.
 		const int32 Number = GetMissionNumber(Mission);
 		if (GetFloorAt(Mission->GetActorLocation()) != LastMyFloor
 			|| TodoHiddenMissionNumbers.Contains(Number)
@@ -1041,7 +1206,18 @@ void AQuitHUD::RefreshTodoList(const AQTPlayerState* MyPlayerState)
 			}
 		}
 
-		Entries.Add(Entry);
+		// 같은 번호가 이미 있으면(한 층에 여러 개 놓인 업무전화 · 엘리베이터 미션) 더 나은 줄 하나만 남긴다.
+		FQuitTodoEntry* Existing = (Entry.Number > 0)
+			? Entries.FindByPredicate([&Entry](const FQuitTodoEntry& Other) { return Other.Number == Entry.Number; })
+			: nullptr;
+		if (!Existing)
+		{
+			Entries.Add(Entry);
+		}
+		else if (IsBetterTodoEntry(Entry, *Existing))
+		{
+			*Existing = Entry;
+		}
 	}
 
 	// 번호 순 (7. 8. 9. ...)

@@ -29,6 +29,9 @@ void UQuitMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
+	// 16:10처럼 폭이 좁은 화면에서 양옆이 잘리지 않게 1920 × 1080 화면을 맞춰 줄인다.
+	bFitDesignBox = true;
+
 	// 버튼이 눌리면 Handle…Clicked가 불리게 연결한다.
 	if (HostButton)
 	{
@@ -60,6 +63,9 @@ void UQuitMainMenuWidget::NativeConstruct()
 
 	LoadLastInput();
 	ShowMessage(FText::GetEmpty());
+
+	// 화면이 켜질 때 부드럽게 밝아진다.
+	PlayMotion(this, 0.4f, 0.f, 1.f, FVector2D::ZeroVector, 0.f);
 
 	// 메뉴는 마우스로 고르고 키보드로 이름을 친다. → 커서를 보이고, 입력을 이 화면에만 보낸다. (뒤의 빈 맵은 조작할 게 없음)
 	// 키보드는 닉네임 칸이 받는다. → 켜자마자 바로 이름을 칠 수 있다.
