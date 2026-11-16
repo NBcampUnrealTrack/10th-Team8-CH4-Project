@@ -9,6 +9,7 @@
 #include "UI/QuitGameLogRowWidget.h"        // EQuitLogType을 쓰려고
 #include "UI/QuitTodoRowWidget.h"           // FQuitTodoEntry를 쓰려고
 #include "UI/QuitLobbyWidget.h"             // FQuitLobbyInfo를 쓰려고
+#include "InputCoreTypes.h"                 // FKey · EKeys (순위 칸을 켜고 끄는 키)
 #include "QuitHUD.generated.h"
 
 class UQuitHUDWidget;
@@ -63,6 +64,9 @@ struct FQuitLobbyMember
 	방 이름은 방장 닉네임으로 "TIL장인의 방"처럼 만든다. 결과 화면의 "나가기"를 누르면 메인 메뉴 맵으로 돌아간다.
   - 메인 메뉴에서 정한 닉네임(UQuitNicknameSubsystem)으로 내 이름을 바꿔 달라고 서버에 요청한다. (맵이 열릴 때 한 번)
   - 포스트잇 "오늘의 할 일"에 내가 있는 층의 미션을 넣는다. (열림 · 지금 가능(필요한 아이템을 듦) · 완료(쿨타임, 다시 열림까지 카운트다운))
+	엘리베이터 · 곳곳(여러 층) 미션도 그 미션이 놓인 층 포스트잇에 나온다. 한 층에 같은 번호가 여러 개면 한 줄로 합친다.
+  - Tab(RankingKey)을 누르면 분노 게이지 순위 칸을 켜고 끈다. 키는 HUD가 직접 받는다. (캐릭터 BP · 입력 에셋을 고치지 않음)
+	bRankingHoldToShow를 켜면 누르고 있는 동안만 보인다.
   - 지금 E를 누르면 반응할 물건에 외곽선을 그린다. (근처에서 에임을 대면 켜짐, 내 화면에서만)
 	미션은 미션 쪽 E 판정과, 아이템 · 사직서는 캐릭터 줍기 판정과 같은 규칙으로 골라서 "외곽선이 켜진 물건 = E를 누르면 실행되는 것"이 되게 한다.
   - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
@@ -182,10 +186,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result")
 	TSoftObjectPtr<UWorld> MainMenuLevel = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/LSH/UI/Menu/L_MainMenu.L_MainMenu")));
 
-	/** 포스트잇 "오늘의 할 일"에 넣지 않는 미션 번호. 엘리베이터 미션(20 · 21)과 여러 층에 있는 미션(22 · 23)은
-	 *  포스트잇 꼬리글("엘리베이터 · 공용 미션은 Tab에서")대로 Tab 목록에서 보여 준다. 기본값은 생성자에서 넣는다. */
+	/** 포스트잇 "오늘의 할 일"에 넣지 않을 미션 번호. 기본은 비어 있다.
+	 *  (엘리베이터 · 곳곳 미션도 그 미션이 놓인 층 포스트잇에 나온다. 한 층에 같은 번호가 여러 개면 한 줄로 합친다) */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Todo")
 	TArray<int32> TodoHiddenMissionNumbers;
+
+	/** 분노 게이지 순위 칸을 켜고 끄는 키 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Input")
+	FKey RankingKey = EKeys::Tab;
+
+	/** 끄면(기본) 누를 때마다 켜짐 ↔ 꺼짐. 켜면 누르고 있는 동안만 보인다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Input")
+	bool bRankingHoldToShow = false;
 
 	/** 상호작용 대상 외곽선 효과(포스트 프로세스 머티리얼). BP_QuitHUD에서 M_PP_InteractOutline을 넣는다. 비워 두면 외곽선을 쓰지 않는다.
 	 *  HUD가 이 컴퓨터에만 있는 Post Process Volume(범위 무제한)을 하나 만들어서 붙인다.
@@ -274,6 +286,12 @@ private:
 	/** 로비에서 "나가기"를 눌렀을 때: 진짜 로비(경기 시작 전)면 메인 메뉴 맵으로 간다. */
 	UFUNCTION()
 	void HandleLobbyLeaveClicked();
+
+	/** 순위 칸 키(Tab)를 눌렀을 때: 순위 칸을 켜고 끈다. (bRankingHoldToShow면 보이기만) */
+	void HandleRankingPressed();
+
+	/** 순위 칸 키(Tab)를 뗐을 때: bRankingHoldToShow면 숨긴다. */
+	void HandleRankingReleased();
 
 	/** 내 캐릭터가 있는 층 */
 	void RefreshMyFloor();

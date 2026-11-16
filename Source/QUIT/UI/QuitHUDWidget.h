@@ -52,6 +52,8 @@ class AQuitHUD;
  *   떠 있는 동안 키보드 · 마우스는 결과 화면만 받는다. 나가기 · 로비로 돌아가기 버튼은 OnResultLeaveClicked · OnResultLobbyClicked로 알린다.
  * - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다(ShowLobby). 화면 전체를 덮고, 떠 있는 동안 키보드 · 마우스는 로비만 받는다.
  *   준비 · 나가기 버튼은 OnLobbyReadyClicked · OnLobbyLeaveClicked로 알린다. 들어옴 · 나감 · 준비 소식은 AddLobbyNotice로 한 줄씩 붙인다.
+ * - 분노 게이지 순위 칸은 평소엔 숨겨 두고(WBP에서 Visibility Collapsed) Tab으로 켜고 끈다.
+ *   (ToggleRanking · ShowRanking · HideRanking. 키는 HUD 매니저가 받는다)
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -98,6 +100,23 @@ public:
 	/** 분노 게이지 순위를 바꾼다. 순서 상관없이 넘기면 게이지 순으로 정렬해서 보여 준다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRanking(const TArray<FQuitRankingEntry>& Entries);
+
+	/** 분노 게이지 순위 칸을 켜고 끈다. (Tab) 켜졌으면 true를 돌려준다. 순위 값이 하나도 없으면 켜지지 않는다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	bool ToggleRanking();
+
+	/** 분노 게이지 순위 칸을 보인다. 클릭은 막지 않는다.
+	 *  순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판을 띄우지 않는다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void ShowRanking();
+
+	/** 분노 게이지 순위 칸을 숨긴다. 자리도 차지하지 않는다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void HideRanking();
+
+	/** 분노 게이지 순위 칸이 떠 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsRankingShown() const;
 
 	/** 인벤토리 칸에 아이템을 넣는다. (SlotIndex 0 = 큰 칸: Q 사용 · G 버리기, 1 = 작은 칸: 미션 아이템) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
@@ -339,7 +358,8 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitAngerGaugeWidget> AngerWidget;
 
-	/** 분노 게이지 순위 칸 (WBP_HUD 안 이름: RankingWidget) */
+	/** 분노 게이지 순위 칸. 평소엔 숨겨 두고 Tab으로 켜고 끈다. 처음 상태는 WBP에서 정한 Visibility(Collapsed)를 따른다.
+	 *  (WBP_HUD 안 이름: RankingWidget) */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UQuitRankingWidget> RankingWidget;
 
@@ -495,4 +515,7 @@ private:
 
 	/** 엘리베이터에서 고른 층. 화면이 다 어두워지면 알리고 지운다. (-1 = 고른 층 없음) */
 	int32 PendingElevatorFloor = INDEX_NONE;
+
+	/** 순위 값이 하나라도 들어왔는지. 없으면 Tab을 눌러도 빈 판을 띄우지 않는다. */
+	bool bHasRankingEntries = false;
 };

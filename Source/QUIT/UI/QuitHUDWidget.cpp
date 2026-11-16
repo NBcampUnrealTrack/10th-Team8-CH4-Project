@@ -197,10 +197,58 @@ void UQuitHUDWidget::SetAnger(int32 NewAnger)
 
 void UQuitHUDWidget::SetRanking(const TArray<FQuitRankingEntry>& Entries)
 {
+	// 숨어 있어도 값은 넣어 둔다. (Tab으로 켜는 순간 최신 순위가 보이게)
 	if (RankingWidget)
 	{
 		RankingWidget->SetRanking(Entries);
 	}
+
+	// 값이 하나도 없으면 빈 판을 띄우지 않는다. 켜져 있다가 비면 닫는다.
+	bHasRankingEntries = Entries.Num() > 0;
+	if (!bHasRankingEntries)
+	{
+		HideRanking();
+	}
+}
+
+bool UQuitHUDWidget::ToggleRanking()
+{
+	if (IsRankingShown())
+	{
+		HideRanking();
+		return false;
+	}
+
+	ShowRanking();
+	return IsRankingShown();
+}
+
+void UQuitHUDWidget::ShowRanking()
+{
+	// 순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판을 띄우지 않는다.
+	if (RankingWidget && bHasRankingEntries)
+	{
+		RankingWidget->ShowWidget();
+	}
+}
+
+void UQuitHUDWidget::HideRanking()
+{
+	if (RankingWidget)
+	{
+		RankingWidget->HideWidget();
+	}
+}
+
+bool UQuitHUDWidget::IsRankingShown() const
+{
+	if (!RankingWidget)
+	{
+		return false;
+	}
+
+	const ESlateVisibility Current = RankingWidget->GetVisibility();
+	return Current != ESlateVisibility::Collapsed && Current != ESlateVisibility::Hidden;
 }
 
 void UQuitHUDWidget::SetInventorySlot(int32 SlotIndex, UTexture2D* Icon, const FText& ItemName, bool bIsMissionItem)
