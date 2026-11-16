@@ -131,6 +131,10 @@ void AQuitHUD::BeginPlay()
 	HUDWidget->OnLobbyReadyClicked.AddDynamic(this, &AQuitHUD::HandleLobbyReadyClicked);
 	HUDWidget->OnLobbyLeaveClicked.AddDynamic(this, &AQuitHUD::HandleLobbyLeaveClicked);
 
+	// Esc 메뉴의 방 나가기를 연결한다. 메뉴가 떠 있을 때 두 번째 키(End)로도 닫히게 키를 알려 준다.
+	HUDWidget->OnMenuLeaveClicked.AddDynamic(this, &AQuitHUD::HandleMenuLeaveClicked);
+	HUDWidget->SetMenuAltKey(MenuAltKey);
+
 	// Tab(RankingKey)으로 분노 게이지 순위 칸을 켜고 끈다. 키는 HUD가 직접 받는다. → 캐릭터 BP나 입력 에셋을 고치지 않아도 된다.
 	// EnableInput = 이 HUD도 내 플레이어 컨트롤러의 입력을 받게 한다. (HUD는 액터라서 입력 컴포넌트를 붙일 수 있음)
 	// bConsumeInput = false: 다른 곳(캐릭터 등)에서 같은 키를 써도 막지 않는다.
@@ -140,6 +144,15 @@ void AQuitHUD::BeginPlay()
 	{
 		InputComponent->BindKey(RankingKey, IE_Pressed, this, &AQuitHUD::HandleRankingPressed).bConsumeInput = false;
 		InputComponent->BindKey(RankingKey, IE_Released, this, &AQuitHUD::HandleRankingReleased).bConsumeInput = false;
+
+		// Esc(MenuKey)로 Esc 메뉴를 연다. 순위 칸과 같은 방법. (캐릭터의 IA_Menu도 Esc지만 그 알림은 아무도 안 받아서 겹치지 않는다)
+		// PIE에서는 Esc가 에디터의 플레이 중지 단축키라 게임까지 안 온다. → 두 번째 키(End)로 연다.
+		// 메뉴가 뜬 뒤에는 키보드가 메뉴로 가서(UI 전용 모드) 여기까지 안 온다. 닫는 Esc는 메뉴가 받는다.
+		InputComponent->BindKey(MenuKey, IE_Pressed, this, &AQuitHUD::HandleMenuPressed).bConsumeInput = false;
+		if (MenuAltKey.IsValid() && MenuAltKey != MenuKey)
+		{
+			InputComponent->BindKey(MenuAltKey, IE_Pressed, this, &AQuitHUD::HandleMenuPressed).bConsumeInput = false;
+		}
 	}
 
 	// 게임은 게임 조작 모드로 시작한다.
@@ -278,6 +291,12 @@ void AQuitHUD::RefreshFromGame()
 	// 2. 분노 게이지를 사직서보다 먼저: 둘이 같은 순간에 바뀌어도 배너가 맞는 문장으로 뜬다.
 	RefreshMatch(GameState);
 	RefreshMyFloor();
+
+	// Esc 메뉴가 떠 있으면 "지금 방" 인원을 다시 넣는다. (보는 중에 누가 나갈 수 있어서. 남은 시간은 RefreshMatch가 넣었다)
+	if (HUDWidget->IsMenuOpen())
+	{
+		RefreshMenuRoom(GameState);
+	}
 
 	// 머리 위 명찰은 "나"가 누군지 몰라도 된다. (내 명찰은 명찰 컴포넌트가 알아서 숨김) 그래서 내 PlayerState를 기다리기 전에 한다.
 	RefreshNameplates(GameState);
@@ -685,6 +704,68 @@ void AQuitHUD::HandleRankingReleased()
 	{
 		HUDWidget->HideRanking();
 	}
+}
+
+void AQuitHUD::HandleMenuPressed()
+{
+	// 결과 화면 · 로비 · 메신저 창이 떠 있으면 무시한다. (보통은 키가 그 창으로 가서 여기까지 오지도 않는다. 메신저의 Esc는 미션 취소)
+	if (!HUDWidget || HUDWidget->IsResultShown() || HUDWidget->IsLobbyShown() || HUDWidget->IsMessengerOpen())
+	{
+		return;
+	}
+
+	// 메뉴가 뜬 뒤에는 키가 메뉴로 가서 보통 여기에 안 온다. 혹시 오면 닫는다.
+	if (HUDWidget->IsMenuOpen())
+	{
+		HUDWidget->CloseMenu();
+		return;
+	}
+
+	// 방 정보를 먼저 넣고 연다. (열자마자 빈 칸이 보이지 않게)
+	const UWorld* World = GetWorld();
+	RefreshMenuRoom(World ? World->GetGameState<AQTGameState>() : nullptr);
+	HUDWidget->OpenMenu();
+}
+
+void AQuitHUD::HandleMenuLeaveClicked()
+{
+	if (MainMenuLevel.IsNull())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("AQuitHUD: MainMenuLevel is empty. Set it in BP_QuitHUD."));
+		return;
+	}
+
+	// 메인 메뉴 맵을 연다. 결과 화면 · 로비와 달리 언제든(테스트 맵에서도) 나갈 수 있다.
+	// 클라이언트는 방에서 나가고, 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
+}
+
+void AQuitHUD::RefreshMenuRoom(const AQTGameState* GameState)
+{
+	if (!HUDWidget)
+	{
+		return;
+	}
+
+	// QT 게임 모드가 아닌 맵(테스트 맵)에는 방이 없다. → 빈 이름을 넣어서 칸을 숨긴다.
+	if (!GameState)
+	{
+		HUDWidget->SetMenuRoom(FText::GetEmpty(), 0, LobbyMaxPlayers);
+		return;
+	}
+
+	// 인원 = 지금 방에 있는 사람 수 (로비 인원과 같은 규칙: 봇은 안 셈)
+	int32 PlayerCount = 0;
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (PlayerState && !PlayerState->IsABot())
+		{
+			++PlayerCount;
+		}
+	}
+
+	// 방 이름은 결과 화면 · 로비와 같은 "방장 닉네임 + 의 방". 방장을 아직 못 찾으면 빈 글자 → 칸을 숨긴다.
+	HUDWidget->SetMenuRoom(MakeRoomName(GameState), PlayerCount, LobbyMaxPlayers);
 }
 
 void AQuitHUD::RefreshMyFloor()

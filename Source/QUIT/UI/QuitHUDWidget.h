@@ -11,6 +11,8 @@
 #include "UI/QuitMessengerWidget.h"         // FOnQuitMessengerCancelled를 쓰려고
 #include "UI/QuitResultWidget.h"            // FQuitResultInfo · FOnQuitResultButtonClicked를 쓰려고
 #include "UI/QuitLobbyWidget.h"             // FQuitLobbyInfo · FOnQuitLobbyButtonClicked를 쓰려고
+#include "UI/QuitMenuWidget.h"              // FOnQuitMenuRequest를 쓰려고
+#include "InputCoreTypes.h"                 // FKey (메뉴를 닫는 두 번째 키)
 #include "QuitHUDWidget.generated.h"
 
 class UQuitTimerWidget;
@@ -54,6 +56,10 @@ class AQuitHUD;
  *   준비 · 나가기 버튼은 OnLobbyReadyClicked · OnLobbyLeaveClicked로 알린다. 들어옴 · 나감 · 준비 소식은 AddLobbyNotice로 한 줄씩 붙인다.
  * - 분노 게이지 순위 칸은 평소엔 숨겨 두고(WBP에서 Visibility Collapsed) Tab으로 켜고 끈다.
  *   (ToggleRanking · ShowRanking · HideRanking. 키는 HUD 매니저가 받는다)
+ * - Esc 메뉴를 열고 닫는다(OpenMenu · CloseMenu. 키는 HUD 매니저가 받는다). 화면 전체를 덮고 모든 칸보다 위에 뜬다.
+ *   게임은 멈추지 않고, 떠 있는 동안 키보드 · 마우스는 메뉴만 받는다. 결과 화면 · 로비 · 메신저가 떠 있으면 열지 않는다.
+ *   메뉴가 떠 있는 동안 밑의 창(엘리베이터 등)이 열리고 닫혀도 입력 모드는 그대로 두고, 메뉴를 닫을 때 밑에 떠 있는 창에 맞게 돌려놓는다.
+ *   결과 화면 · 로비 · 메신저가 뜨면 메뉴는 닫힌다. 방 나가기를 확인하면 OnMenuLeaveClicked로 알린다.
  * - 층 번호: 0 = 지하 1층, 1 = 1층, 2 = 2층, 3 = 3층
  */
 UCLASS(Abstract)
@@ -335,8 +341,33 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ClearLobbyNotices();
 
+	/** Esc 메뉴에서 방 나가기를 확인하면 방송된다. 메인 메뉴로 가는 건 받는 쪽(HUD 매니저)이 한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitMenuRequest OnMenuLeaveClicked;
+
+	/** Esc 메뉴를 연다. 열었으면 true. 결과 화면 · 로비 · 메신저가 떠 있으면 열지 않는다. (그 창들도 화면을 덮고 키를 받는다)
+	 *  떠 있는 동안 키보드 · 마우스는 메뉴만 받는다. 게임은 계속되고 내 캐릭터만 멈춘다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	bool OpenMenu();
+
+	/** Esc 메뉴를 닫고, 밑에 떠 있는 창에 맞게 입력 모드를 돌려놓는다. (아무것도 없으면 게임 조작) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void CloseMenu();
+
+	/** Esc 메뉴가 떠 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsMenuOpen() const;
+
+	/** Esc 메뉴의 "지금 방" 칸. RoomName이 비어 있으면(방이 없는 테스트 맵) 칸을 숨긴다. (보통은 HUD 매니저가 부른다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetMenuRoom(const FText& RoomName, int32 PlayerCount, int32 MaxPlayers);
+
+	/** 메뉴가 떠 있을 때 Esc처럼 "뒤로"로 쓸 두 번째 키. HUD 매니저가 시작할 때 메뉴를 여는 두 번째 키(PIE 테스트용 End)를 넣는다. */
+	void SetMenuAltKey(const FKey& Key);
+
 protected:
-	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택을 연결한다. */
+	/** 게임에서만 한 번 불린다. 엘리베이터 창의 층 선택 이벤트, 이동 연출의 "다 어두워짐" 알림, 메신저 창의 Esc · 답장 선택,
+	 *  결과 화면 · 로비 · Esc 메뉴의 버튼을 연결한다. */
 	virtual void NativeOnInitialized() override;
 
 	/** 디자이너와 게임 둘 다에서 불린다. 디자이너에서는 미리보기 상태를, 게임에서는 기억해 둔 상태를 칠한다. */
@@ -421,6 +452,11 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UQuitLobbyWidget> LobbyWidget;
 
+	/** Esc 메뉴. 평소엔 숨어 있다. 화면 전체를 덮고, 결과 화면보다도 위(ZOrder 300)에 둔다. (WBP_HUD 안 이름: MenuWidget)
+	 *  Optional: 아직 안 넣었어도 WBP_HUD가 컴파일된다. 없으면 Esc를 눌러도 아무 일 없다. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UQuitMenuWidget> MenuWidget;
+
 	/** 사직서 배너 제목 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FText LetterBannerTitle = FText::FromString(TEXT("사직서 획득!"));
@@ -479,6 +515,18 @@ private:
 	/** 로비에서 "나가기"를 눌렀을 때: 그대로 OnLobbyLeaveClicked로 알린다. */
 	UFUNCTION()
 	void HandleLobbyLeaveClicked();
+
+	/** Esc 메뉴에서 계속하기 · Esc를 눌렀을 때: 메뉴를 닫는다. */
+	UFUNCTION()
+	void HandleMenuCloseRequested();
+
+	/** Esc 메뉴에서 방 나가기를 확인했을 때: 그대로 OnMenuLeaveClicked로 알린다. */
+	UFUNCTION()
+	void HandleMenuLeaveRequested();
+
+	/** 메뉴를 닫은 뒤: 밑에 떠 있는 창에 맞는 입력 모드로 돌려놓는다.
+	 *  결과 화면 · 로비 · 메신저 = UI 전용(그 창이 키를 받음), 엘리베이터 창 = UI + 게임, 아무것도 없으면 게임 조작 */
+	void RestoreInputMode();
 
 	/** 사직서가 있는 층을 기억하고, 엘리베이터 창이 열려 있으면 바로 바꾼다. */
 	void SetLetterFloor(int32 FloorIndex);

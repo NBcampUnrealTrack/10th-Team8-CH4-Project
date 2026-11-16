@@ -67,6 +67,9 @@ struct FQuitLobbyMember
 	엘리베이터 · 곳곳(여러 층) 미션도 그 미션이 놓인 층 포스트잇에 나온다. 한 층에 같은 번호가 여러 개면 한 줄로 합친다.
   - Tab(RankingKey)을 누르면 분노 게이지 순위 칸을 켜고 끈다. 키는 HUD가 직접 받는다. (캐릭터 BP · 입력 에셋을 고치지 않음)
 	bRankingHoldToShow를 켜면 누르고 있는 동안만 보인다.
+  - Esc(MenuKey)를 누르면 Esc 메뉴를 연다. 키는 HUD가 직접 받는다. PIE에서는 Esc가 플레이를 멈춰서(에디터 단축키) MenuAltKey(End)로도 연다.
+	메뉴를 열 때 "지금 방" 칸(방 이름 · 인원)을 넣고, 떠 있는 동안 0.1초마다 인원을 다시 넣는다.
+	메뉴에서 방 나가기를 확인하면 메인 메뉴 맵으로 간다. (결과 화면 · 로비의 나가기와 같은 방법)
   - 지금 E를 누르면 반응할 물건에 외곽선을 그린다. (근처에서 에임을 대면 켜짐, 내 화면에서만)
 	미션은 미션 쪽 E 판정과, 아이템 · 사직서는 캐릭터 줍기 판정과 같은 규칙으로 골라서 "외곽선이 켜진 물건 = E를 누르면 실행되는 것"이 되게 한다.
   - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
@@ -182,7 +185,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result", meta = (ClampMin = "0"))
 	float ResultReturnSeconds = 0.f;
 
-	/** 결과 화면에서 "나가기"를 누르면 돌아갈 메인 메뉴 맵 */
+	/** 결과 화면 · 로비 · Esc 메뉴에서 나가기를 누르면 돌아갈 메인 메뉴 맵 */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result")
 	TSoftObjectPtr<UWorld> MainMenuLevel = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/LSH/UI/Menu/L_MainMenu.L_MainMenu")));
 
@@ -198,6 +201,15 @@ protected:
 	/** 끄면(기본) 누를 때마다 켜짐 ↔ 꺼짐. 켜면 누르고 있는 동안만 보인다. */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Input")
 	bool bRankingHoldToShow = false;
+
+	/** Esc 메뉴를 여는 키 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Input")
+	FKey MenuKey = EKeys::Escape;
+
+	/** Esc 메뉴를 여는 두 번째 키. PIE에서는 Esc가 플레이를 멈춰서(에디터 단축키) 테스트할 때 이 키로 연다. None이면 안 쓴다.
+	 *  메뉴가 뜬 뒤에는 Esc를 메뉴가 받아서 PIE가 멈추지 않는다. 이 키로도 닫힌다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Input")
+	FKey MenuAltKey = EKeys::End;
 
 	/** 상호작용 대상 외곽선 효과(포스트 프로세스 머티리얼). BP_QuitHUD에서 M_PP_InteractOutline을 넣는다. 비워 두면 외곽선을 쓰지 않는다.
 	 *  HUD가 이 컴퓨터에만 있는 Post Process Volume(범위 무제한)을 하나 만들어서 붙인다.
@@ -292,6 +304,16 @@ private:
 
 	/** 순위 칸 키(Tab)를 뗐을 때: bRankingHoldToShow면 숨긴다. */
 	void HandleRankingReleased();
+
+	/** 메뉴 키(Esc · End)를 눌렀을 때: 방 정보를 넣고 Esc 메뉴를 연다. */
+	void HandleMenuPressed();
+
+	/** Esc 메뉴에서 방 나가기를 확인했을 때: 메인 메뉴 맵으로 간다. */
+	UFUNCTION()
+	void HandleMenuLeaveClicked();
+
+	/** Esc 메뉴의 "지금 방" 칸 (방 이름 · 지금 인원 / 최대 인원). QT 게임 모드가 아닌 맵이면 칸을 숨긴다. */
+	void RefreshMenuRoom(const AQTGameState* GameState);
 
 	/** 내 캐릭터가 있는 층 */
 	void RefreshMyFloor();

@@ -70,6 +70,13 @@ void UQuitHUDWidget::NativeOnInitialized()
 		LobbyWidget->OnReadyClicked.AddDynamic(this, &UQuitHUDWidget::HandleLobbyReadyClicked);
 		LobbyWidget->OnLeaveClicked.AddDynamic(this, &UQuitHUDWidget::HandleLobbyLeaveClicked);
 	}
+
+	// Esc 메뉴의 계속하기 · Esc, 방 나가기 확인이 오면 HandleMenu…가 불리게 연결한다.
+	if (MenuWidget)
+	{
+		MenuWidget->OnCloseRequested.AddDynamic(this, &UQuitHUDWidget::HandleMenuCloseRequested);
+		MenuWidget->OnLeaveRequested.AddDynamic(this, &UQuitHUDWidget::HandleMenuLeaveRequested);
+	}
 }
 
 void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
@@ -80,6 +87,12 @@ void UQuitHUDWidget::SetRemainingTime(float RemainingSeconds)
 	if (TimerWidget)
 	{
 		TimerWidget->SetRemainingTime(RemainingSeconds);
+	}
+
+	// Esc 메뉴의 "남은 근무 시간"도 같이 (떠 있을 때만. 열 때는 OpenMenu가 마지막 값을 넣는다)
+	if (MenuWidget && MenuWidget->IsOpen())
+	{
+		MenuWidget->SetRemainingTime(RemainingSeconds);
 	}
 }
 
@@ -518,6 +531,9 @@ void UQuitHUDWidget::OpenMessenger(const FText& PartnerName)
 		return;
 	}
 
+	// Esc 메뉴가 떠 있었으면 닫는다. 메신저가 화면과 키보드를 가져간다.
+	CloseMenu();
+
 	// 지난번 대화를 지우고 연다.
 	MessengerWidget->OpenPanel(PartnerName);
 
@@ -595,6 +611,8 @@ void UQuitHUDWidget::ShowResult(const FQuitResultInfo& Info)
 
 	// 경기가 끝났으니 하던 일을 정리한다. 열려 있던 창 · 안내가 결과 화면 뒤에 남지 않게 닫는다.
 	// 메신저는 Cancel이 아니라 Close로 닫는다. → 미션 취소(OnMessengerCancelled)를 알리지 않는다. 경기가 끝나서 취소할 미션이 없다.
+	// Esc 메뉴도 닫는다. (메뉴를 보던 중에 경기가 끝나도 결과 화면이 바로 보이게)
+	CloseMenu();
 	CloseElevatorPanel();
 	CloseMessenger();
 	HideInteractPrompt();
@@ -640,6 +658,7 @@ void UQuitHUDWidget::ShowLobby(const FQuitLobbyInfo& Info)
 	// → 대기 시간에는 캐릭터가 못 움직이고, 커서로 준비 버튼을 누른다. (결과 화면 · 메신저와 같은 UI Only 모드)
 	if (!LobbyWidget->IsShown())
 	{
+		CloseMenu();   // Esc 메뉴가 떠 있었으면 닫는다. (로비가 화면과 키보드를 가져간다)
 		LobbyWidget->ShowLobby();
 		if (AQuitHUD* QuitHUD = GetQuitHUD())
 		{
@@ -762,6 +781,110 @@ void UQuitHUDWidget::HandleLobbyLeaveClicked()
 	OnLobbyLeaveClicked.Broadcast();
 }
 
+bool UQuitHUDWidget::OpenMenu()
+{
+	if (!MenuWidget || MenuWidget->IsOpen())
+	{
+		return false;
+	}
+
+	// 결과 화면 · 로비 · 메신저가 떠 있으면 열지 않는다. 그 창들도 화면을 덮고 키를 받는다. (메신저의 Esc는 미션 취소)
+	if (IsResultShown() || IsLobbyShown() || IsMessengerOpen())
+	{
+		return false;
+	}
+
+	MenuWidget->SetRemainingTime(LastRemainingSeconds);
+	MenuWidget->OpenMenu();
+
+	// 떠 있는 동안 키보드 · 마우스는 메뉴만 받는다. → Esc는 메뉴로 가고, 캐릭터는 멈춘다. (메신저 · 결과 화면과 같은 UI 전용 모드)
+	// 열기 전에 누르고 있던 키(W 등)는 뗀 것으로 친다. 안 그러면 메뉴가 떠 있는 동안 캐릭터가 계속 걸어간다.
+	if (APlayerController* PlayerController = GetOwningPlayer())
+	{
+		PlayerController->FlushPressedKeys();
+	}
+	if (AQuitHUD* QuitHUD = GetQuitHUD())
+	{
+		QuitHUD->SetUIOnlyInputMode(MenuWidget);
+	}
+	return true;
+}
+
+void UQuitHUDWidget::CloseMenu()
+{
+	// 이미 닫혀 있으면 아무것도 안 한다. (다른 창이 입력 모드를 쓰고 있을 수 있어서 건드리지 않음)
+	if (!MenuWidget || !MenuWidget->IsOpen())
+	{
+		return;
+	}
+
+	MenuWidget->CloseMenu();
+	RestoreInputMode();
+}
+
+bool UQuitHUDWidget::IsMenuOpen() const
+{
+	return MenuWidget && MenuWidget->IsOpen();
+}
+
+void UQuitHUDWidget::SetMenuRoom(const FText& RoomName, int32 PlayerCount, int32 MaxPlayers)
+{
+	if (MenuWidget)
+	{
+		MenuWidget->SetRoom(RoomName, PlayerCount, MaxPlayers);
+	}
+}
+
+void UQuitHUDWidget::SetMenuAltKey(const FKey& Key)
+{
+	if (MenuWidget)
+	{
+		MenuWidget->SetAltKey(Key);
+	}
+}
+
+void UQuitHUDWidget::HandleMenuCloseRequested()
+{
+	CloseMenu();
+}
+
+void UQuitHUDWidget::HandleMenuLeaveRequested()
+{
+	// 메뉴는 그대로 두고 밖(HUD 매니저)에 알리기만 한다. 방을 나가면 맵이 바뀌면서 화면도 같이 사라진다.
+	OnMenuLeaveClicked.Broadcast();
+}
+
+void UQuitHUDWidget::RestoreInputMode()
+{
+	AQuitHUD* QuitHUD = GetQuitHUD();
+	if (!QuitHUD)
+	{
+		return;
+	}
+
+	// 밑에 떠 있는 창 중 위에 있는 것부터 본다.
+	if (IsResultShown())
+	{
+		QuitHUD->SetUIOnlyInputMode(ResultWidget);
+	}
+	else if (IsLobbyShown())
+	{
+		QuitHUD->SetUIOnlyInputMode(LobbyWidget);
+	}
+	else if (IsMessengerOpen())
+	{
+		QuitHUD->SetUIOnlyInputMode(MessengerWidget);
+	}
+	else if (IsElevatorPanelOpen())
+	{
+		QuitHUD->SetUIInputMode();   // 엘리베이터 창은 커서로 층을 고르면서 걸어 나갈 수도 있다.
+	}
+	else
+	{
+		QuitHUD->SetGameInputMode();
+	}
+}
+
 void UQuitHUDWidget::SetLetterFloor(int32 FloorIndex)
 {
 	LetterFloor = FloorIndex;
@@ -778,6 +901,13 @@ void UQuitHUDWidget::RefreshElevatorFloors()
 
 void UQuitHUDWidget::SetCursorMode(bool bShowCursor)
 {
+	// Esc 메뉴가 떠 있으면 입력 모드는 메뉴 것이다. 그 밑에서 엘리베이터 창 등이 열리고 닫혀도(밀려서 엘리베이터에 들어감)
+	// 바꾸지 않는다. 메뉴를 닫을 때 RestoreInputMode가 그때 떠 있는 창에 맞춘다.
+	if (IsMenuOpen())
+	{
+		return;
+	}
+
 	// 커서 · 입력 모드는 HUD 매니저(AQuitHUD)가 바꾼다.
 	AQuitHUD* QuitHUD = GetQuitHUD();
 	if (!QuitHUD)
