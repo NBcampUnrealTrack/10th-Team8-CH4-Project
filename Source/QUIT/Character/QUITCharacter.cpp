@@ -26,6 +26,7 @@
 #include "FrameWork/QTGameMode.h"
 #include "UI/QuitHUD.h"
 #include "UI/QuitHUDWidget.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 /** 사직서 태그 (성은 님이 정한 이름) */
 const FName AQUITCharacter::LetterTag(TEXT("QTLetter"));
@@ -565,6 +566,32 @@ void AQUITCharacter::OnRep_SpeedMultiplier()
 void AQUITCharacter::UpdateMaxWalkSpeed()
 {
 	GetCharacterMovement()->MaxWalkSpeed = bIsStunned ? 0.f : RunSpeed * SpeedMultiplier;
+}
+
+// ===================== 외형: 셔츠 색 =====================
+
+/** 셔츠 색 바꾸기 (각 컴퓨터. 승현 님 HUD가 자리 색으로 호출) */
+void AQUITCharacter::SetShirtColor(FLinearColor NewColor)
+{
+	// 같은 색이면 할 일 없음 (HUD가 0.1초마다 부름)
+	if (bHasShirtColor && CurrentShirtColor.Equals(NewColor))
+	{
+		return;
+	}
+
+	// 처음 한 번: 셔츠 슬롯 머티리얼을 색을 바꿀 수 있는 복사본으로 바꿈
+	if (!ShirtMaterial)
+	{
+		ShirtMaterial = GetMesh()->CreateDynamicMaterialInstance(ShirtMaterialIndex);
+		if (!ShirtMaterial)
+		{
+			return; // 슬롯 번호가 틀렸거나 머티리얼이 비어 있음
+		}
+	}
+
+	ShirtMaterial->SetVectorParameterValue(ShirtColorParameterName, NewColor);
+	CurrentShirtColor = NewColor;
+	bHasShirtColor = true;
 }
 
 // ===================== E: 상호작용 신호 + 줍기 =====================
