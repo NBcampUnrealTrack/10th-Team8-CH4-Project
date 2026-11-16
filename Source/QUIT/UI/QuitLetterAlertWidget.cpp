@@ -1,4 +1,5 @@
 #include "UI/QuitLetterAlertWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "Components/Border.h"
 #include "Components/TextBlock.h"
 
@@ -54,7 +55,7 @@ void UQuitLetterAlertWidget::ShowLetterAppeared(int32 FloorIndex)
 	const FString Message = FloorIndex >= 0
 		? FString::Printf(TEXT("사직서가 %s %s에 나타났어요"), *FloorToString(FloorIndex), *AppearPlace.ToString())
 		: FString(TEXT("사직서가 나타났어요"));
-	ApplyAlert(Message, false);
+	ApplyAlert(Message, false, TEXT("appeared"));
 }
 
 void UQuitLetterAlertWidget::ShowLetterOnFloor(int32 FloorIndex)
@@ -62,7 +63,7 @@ void UQuitLetterAlertWidget::ShowLetterOnFloor(int32 FloorIndex)
 	const FString Message = FloorIndex >= 0
 		? FString::Printf(TEXT("사직서가 %s 바닥에 떨어져 있어요"), *FloorToString(FloorIndex))
 		: FString(TEXT("사직서가 바닥에 떨어져 있어요"));
-	ApplyAlert(Message, false);
+	ApplyAlert(Message, false, TEXT("floor"));
 }
 
 void UQuitLetterAlertWidget::ShowLetterHolder(const FText& HolderName, int32 FloorIndex)
@@ -75,16 +76,31 @@ void UQuitLetterAlertWidget::ShowLetterHolder(const FText& HolderName, int32 Flo
 	{
 		Message += FString::Printf(TEXT(" · %s"), *FloorToString(FloorIndex));
 	}
-	ApplyAlert(Message, false);
+	// 들고 있는 사람이 층만 옮기면 소리 없이 글자만 바뀐다. (SoundKey에 층은 안 넣음)
+	ApplyAlert(Message, false, TEXT("holder:") + Name);
 }
 
 void UQuitLetterAlertWidget::ShowMyLetter()
 {
-	ApplyAlert(TEXT("내가 사직서를 들고 있어요 · 모두에게 내 위치가 보여요"), true);
+	ApplyAlert(TEXT("내가 사직서를 들고 있어요 · 모두에게 내 위치가 보여요"), true, TEXT("mine"));
 }
 
-void UQuitLetterAlertWidget::ApplyAlert(const FString& Message, bool bIsMine)
+void UQuitLetterAlertWidget::ApplyAlert(const FString& Message, bool bIsMine, const FString& SoundKey)
 {
+	// 상황이 바뀌었을 때만 소리. 내가 주운 건 배너("사직서 획득!")가 소리를 낸다.
+	// 알약은 상황이 바뀔 때마다 크게 튀었다가 제자리로 돌아온다. (눈에 띄게)
+	if (SoundKey != LastSoundKey)
+	{
+		LastSoundKey = SoundKey;
+		if (!bIsMine)
+		{
+			PlayUISound(AlertSound);
+		}
+
+		UWidget* PopTarget = PillBorder ? static_cast<UWidget*>(PillBorder.Get()) : static_cast<UWidget*>(this);
+		PlayMotion(PopTarget, 0.32f, 0.f, 1.18f, FVector2D::ZeroVector, -1.f, EQuitMotionEase::OutBack);
+	}
+
 	if (AlertText)
 	{
 		AlertText->SetText(FText::FromString(Message));

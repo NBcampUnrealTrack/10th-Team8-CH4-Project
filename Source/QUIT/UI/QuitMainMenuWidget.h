@@ -19,7 +19,9 @@ class UWorld;
  *     참가      = 방장 IP로 접속한다.
  *     게임 종료 = 게임을 끈다.
  * - 닉네임은 UQuitNicknameSubsystem(맵이 바뀌어도 남는 곳)에 넣어 둔다. 맵이 열리면 HUD 매니저가 꺼내서
- *   서버에 내 이름을 바꿔 달라고 하고(SetName), HUD(사원증 · 순위 · 명찰 · 결과 화면)는 그 이름을 쓴다. → 게임 쪽 코드를 고치지 않아도 된다.
+ *   서버에 내 이름을 바꿔 달라고 하고(SetName), HUD(사원증 · 순위 · 명찰 · 결과 화면)는 그 이름을 쓴다.
+ *   성은님 GameInstance 닉네임(UQTGameInstance::set_nickname)에도 같은 값을 넣는다. 안 넣으면 성은님 쪽이 시작할 때 만든
+ *   랜덤 닉네임을 서버에 보내서, 순서에 따라 메뉴에서 쓴 이름이 랜덤 닉네임으로 덮인다.
  *   (접속 주소 뒤 "?Name=닉네임"도 붙이지만, 엔진이 온라인 서브시스템 이름 "PC-…"로 덮어써서 이것만으로는 안 바뀐다)
  * - 마지막에 쓴 닉네임 · IP를 기억해 두었다가 다음에 켜면 채워 둔다. (Saved/Config의 GameUserSettings.ini)
  * - 화면이 뜨면 마우스 커서를 보이고 키보드 · 마우스를 이 화면에만 보낸다. (UI Only, 닉네임 칸에 바로 입력)
@@ -127,7 +129,7 @@ private:
 	/** 닉네임 칸의 글자를 확인해서 돌려준다. 문제가 있으면 안내를 띄우고 빈 글자를 돌려준다. */
 	FString GetValidNickname();
 
-	/** 맵이 바뀌어도 남는 곳(UQuitNicknameSubsystem)에 닉네임을 넣어 둔다. */
+	/** 맵이 바뀌어도 남는 곳(UQuitNicknameSubsystem)에 닉네임을 넣어 두고, 성은님 GameInstance 닉네임도 같은 값으로 맞춘다. */
 	void RememberNickname(const FString& Nickname) const;
 
 	/** Text에 Forbidden 안의 글자나 띄어쓰기가 하나라도 있으면 true */

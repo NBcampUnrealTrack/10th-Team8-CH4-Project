@@ -1,5 +1,6 @@
 ﻿// QuitLobbyWidget.cpp
 #include "UI/QuitLobbyWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "UI/QuitNameplateWidget.h"
 
 #include "FrameWork/QTPlayerState.h"
@@ -14,6 +15,9 @@
 void UQuitLobbyWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+
+	// 16:10처럼 폭이 좁은 화면에서 양옆이 잘리지 않게 1920 × 1080 화면을 맞춰 줄인다.
+	bFitDesignBox = true;
 
 	if (ReadyButton)
 	{
@@ -174,6 +178,11 @@ void UQuitLobbyWidget::AddNotice(const FText& Message)
 			FirstSlot->SetPadding(FMargin(0.f));
 		}
 	}
+
+	// 새 줄은 왼쪽에서 살짝 밀려 들어온다.
+	PlayMotion(Line, 0.22f, 0.f, 1.f, FVector2D(-20.f, 0.f), 0.f);
+
+	PlayUISound(NoticeSound);
 }
 
 void UQuitLobbyWidget::ClearNotices()
@@ -186,13 +195,31 @@ void UQuitLobbyWidget::ClearNotices()
 
 void UQuitLobbyWidget::ShowLobby()
 {
+	const bool bWasShown = IsShown();
+
 	// Visible: 화면 전체를 덮는 바탕이 클릭을 막아서, 로비 뒤의 다른 칸이 눌리지 않는다.
 	SetVisibility(ESlateVisibility::Visible);
+
+	// 처음 뜰 때만: 화면이 밝아지고, 사원증 카드가 왼쪽부터 차례로 줄에 걸리며 내려온다.
+	// 카드 투명도는 빈 자리 표시에 쓰여서 건드리지 않고 자리만 움직인다.
+	if (!bWasShown)
+	{
+		PlayMotion(this, 0.25f, 0.f, 1.f, FVector2D::ZeroVector, 0.f);
+		if (CardRow)
+		{
+			for (int32 Index = 0; Index < CardRow->GetChildrenCount(); ++Index)
+			{
+				PlayMotion(CardRow->GetChildAt(Index), 0.42f, 0.08f + 0.07f * Index, 1.f, FVector2D(0.f, -64.f), -1.f,
+					EQuitMotionEase::OutBack);
+			}
+		}
+	}
 }
 
 void UQuitLobbyWidget::HideLobby()
 {
-	SetVisibility(ESlateVisibility::Collapsed);
+	// 숨기면서 움직이던 카드 · 소식도 원래 모습으로 돌려놓는다.
+	HideWidget();
 }
 
 bool UQuitLobbyWidget::IsShown() const

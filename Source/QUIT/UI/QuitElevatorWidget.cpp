@@ -73,11 +73,18 @@ void UQuitElevatorWidget::SetFloors(int32 InCurrentFloor, int32 InLetterFloor)
 
 void UQuitElevatorWidget::OpenPanel()
 {
+	const bool bWasOpen = bOpen;
 	bOpen = true;
 
 	// 닫혀 있던 동안 잠김 시간이 지났을 수 있으니, 보이기 전에 다시 잰다.
 	UpdateLockCountdown();
 	ShowWidget();
+
+	// 닫혀 있다가 열릴 때: 살짝 작고 아래에 있다가 톡 튀어나온다.
+	if (!bWasOpen)
+	{
+		PlayMotion(this, 0.2f, 0.f, 0.94f, FVector2D(0.f, 16.f), 0.f, EQuitMotionEase::OutBack);
+	}
 }
 
 void UQuitElevatorWidget::ClosePanel()

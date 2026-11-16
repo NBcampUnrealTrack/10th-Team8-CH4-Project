@@ -1,5 +1,6 @@
 // QuitResultWidget.cpp
 #include "UI/QuitResultWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "Animation/WidgetAnimation.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -10,6 +11,12 @@
 void UQuitResultWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+
+	// HUD가 결과 화면을 띄울 때 여기로 키보드 포커스를 준다. 포커스를 받을 수 있어야 "Non-Focusable widget" 에러가 안 난다.
+	SetIsFocusable(true);
+
+	// 16:10처럼 폭이 좁은 화면에서 양옆이 잘리지 않게 1920 × 1080 화면을 맞춰 줄인다.
+	bFitDesignBox = true;
 
 	// WBP에 적어 둔 방 이름("8조 야근방")을 기억해 둔다. 방 이름을 안 넘기면 이걸 보여 준다.
 	if (RoomNameText)
@@ -63,6 +70,8 @@ void UQuitResultWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 
 void UQuitResultWidget::ShowResult(const FQuitResultInfo& Info)
 {
+	// 움직이던 중에 다시 불리면 먼저 원래 모습으로 돌려놓는다. (줄마다 투명도가 새 결과로 바뀌니까 그 뒤에 다시 움직인다)
+	FinishAllMotions();
 	ApplyResult(Info);
 
 	// 로비로 돌아가는 "시각"을 기억해 두고, Tick마다 남은 초를 새로 계산한다.
@@ -72,17 +81,65 @@ void UQuitResultWidget::ShowResult(const FQuitResultInfo& Info)
 
 	bShown = true;
 	ShowWidget();
+	PlayUISound(ShowSound);
 
-	// 퇴사 성공이면 도장이 쾅 찍힌다. (WBP에 StampIn 애니메이션을 만들어 뒀을 때만)
-	if (StampIn && Info.bSomeoneQuit && Info.Entries.Num() > 0)
+	// 등장: 화면이 밝아지고 → 카드 · 순위표가 차례로 올라오고 → 순위 줄이 한 줄씩 → 아래 줄 · 색종이
+	PlayMotion(this, 0.25f, 0.f, 1.f, FVector2D::ZeroVector, 0.f);
+	PlayMotion(Card, 0.36f, 0.08f, 1.f, FVector2D(0.f, 56.f), 0.f);
+	PlayMotion(RankPanel, 0.36f, 0.16f, 1.f, FVector2D(0.f, 56.f), 0.f);
+	if (RankList)
 	{
-		PlayAnimation(StampIn);
+		int32 RowIndex = 0;
+		for (UUserWidget* Row : RankList->GetAllEntries())
+		{
+			PlayMotion(Row, 0.26f, 0.3f + 0.06f * RowIndex, 1.f, FVector2D(36.f, 0.f), 0.f);
+			++RowIndex;
+		}
 	}
+	PlayMotion(BottomBar, 0.3f, 0.4f, 1.f, FVector2D(0.f, 24.f), 0.f);
+	PlayMotion(Confetti, 0.7f, 0.1f, 1.f, FVector2D(0.f, -48.f), 0.f);
+
+	// 퇴사 성공이면 도장이 쾅 찍힌다.
+	bStampLanding = false;
+	if (Info.bSomeoneQuit && Info.Entries.Num() > 0)
+	{
+		if (StampIn)
+		{
+			// WBP에 StampIn 애니메이션을 만들어 뒀으면 그걸 쓰고 소리는 바로 낸다.
+			PlayAnimation(StampIn);
+			PlayUISound(StampSound);
+		}
+		else
+		{
+			// 카드가 다 올라온 뒤, 도장이 크게 들렸다가 카드 위로 쾅. 닿는 순간 소리는 OnMotionFinished에서 낸다.
+			bStampLanding = true;
+			PlayMotion(Stamp, 0.16f, 0.55f, 2.6f, FVector2D::ZeroVector, 0.f, EQuitMotionEase::In);
+		}
+	}
+}
+
+void UQuitResultWidget::OnMotionFinished(UWidget* Target)
+{
+	Super::OnMotionFinished(Target);
+
+	if (Target != Stamp || !bStampLanding)
+	{
+		return;
+	}
+
+	// 한 번만: 아래 PlayMotion이 끝날 때 다시 불려도 소리가 또 나지 않게 먼저 끈다.
+	bStampLanding = false;
+	PlayUISound(StampSound);
+
+	// 찍힌 반동으로 도장이 살짝 커졌다 돌아오고, 카드는 눌린 듯 아래로 조금 밀렸다가 제자리로
+	PlayMotion(Stamp, 0.14f, 0.f, 1.08f, FVector2D::ZeroVector, -1.f);
+	PlayMotion(Card, 0.16f, 0.f, 1.f, FVector2D(0.f, 6.f), -1.f);
 }
 
 void UQuitResultWidget::HideResult()
 {
 	bShown = false;
+	bStampLanding = false;
 	ReturnAtTime = 0.0;
 	HideWidget();
 }

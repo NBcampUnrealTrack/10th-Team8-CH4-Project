@@ -1,5 +1,6 @@
 // QuitMessengerWidget.cpp
 #include "UI/QuitMessengerWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "UI/QuitChatBubbleWidget.h"
 #include "Components/DynamicEntryBox.h"
 #include "Components/Image.h"
@@ -115,6 +116,11 @@ void UQuitMessengerWidget::OpenPanel(const FText& PartnerName)
 	}
 
 	ShowWidget();
+	PlayUISound(OpenSound);
+
+	// 창이 살짝 작고 아래에 있다가 톡 튀어나온다. 그림자도 같이
+	PlayMotion(Window, 0.22f, 0.f, 0.92f, FVector2D(0.f, 24.f), 0.f, EQuitMotionEase::OutBack);
+	PlayMotion(ShadowBox, 0.22f, 0.f, 0.92f, FVector2D(0.f, 24.f), 0.f, EQuitMotionEase::OutBack);
 }
 
 void UQuitMessengerWidget::ClosePanel()
@@ -149,7 +155,14 @@ void UQuitMessengerWidget::AddMessage(const FText& Message, bool bMine)
 	if (UQuitChatBubbleWidget* Bubble = ChatList->CreateEntry<UQuitChatBubbleWidget>())
 	{
 		Bubble->SetMessage(Message, bMine);
+
+		// 말풍선이 말한 사람 쪽(내 말 = 오른쪽, 상대 말 = 왼쪽)에서 톡 밀려 나온다.
+		// 말풍선 줄은 대화 칸 너비를 꽉 채워서, 크기는 안 바꾸고 자리 · 투명도만 움직인다.
+		PlayMotion(Bubble, 0.22f, 0.f, 1.f, FVector2D(bMine ? 28.f : -28.f, 10.f), 0.f, EQuitMotionEase::OutBack);
 	}
+
+	// 상대 말 = MessageSound, 내 답장 = SendSound
+	PlayUISound(bMine ? SendSound : MessageSound);
 
 	// 새 말풍선이 보이게 맨 아래로 내린다.
 	// 지금 바로 내리는 게 아니라 "다음에 그릴 때 끝으로" 표시만 해 둔다. 그래서 말풍선이 늘어난 높이로 정확히 끝까지 내려간다.
@@ -236,6 +249,11 @@ void UQuitMessengerWidget::ShowBossWarning(float Meters)
 		BossWarningText->SetText(FText::Format(BossWarningFormat, FText::AsNumber(RoundedMeters)));
 	}
 
+	// 띠가 처음 뜰 때만 소리 (HUD 매니저가 0.1초마다 불러서 거리 숫자만 바꾼다)
+	if (!bBossWarningShown)
+	{
+		PlayUISound(WarningSound);
+	}
 	SetBossWarningVisible(true);
 }
 
@@ -364,6 +382,12 @@ void UQuitMessengerWidget::SetBossWarningVisible(bool bVisible)
 	if (BossWarningBar)
 	{
 		BossWarningBar->SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
+	// 띠가 처음 뜰 때 위에서 떨어지듯 내려온다.
+	if (bChanged && bVisible)
+	{
+		PlayMotion(BossWarningBar, 0.26f, 0.f, 1.f, FVector2D(0.f, -14.f), 0.f, EQuitMotionEase::OutBack);
 	}
 
 	// 띠가 나타나거나 사라지면 대화 칸 높이가 바뀐다. 맨 아래 말풍선이 띠에 밀려 가려지지 않게 다시 맨 아래로 내린다.

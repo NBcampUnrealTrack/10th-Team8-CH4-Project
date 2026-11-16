@@ -65,6 +65,9 @@ protected:
 	/** 디자이너: 미리보기 값으로 칠한다. 게임: 아무것도 안 한다. (로비 화면이 채운다) */
 	virtual void NativePreConstruct() override;
 
+	/** "준비 완료" 도장이 카드에 닿는 순간: 쾅 소리 + 살짝 튕김 */
+	virtual void OnMotionFinished(UWidget* Target) override;
+
 	/** 목걸이 집게. 자리 색으로 칠한다. (WBP 안 이름: Clip) */
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> Clip;
@@ -126,6 +129,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	float ReadyStampAngle = -4.f;
 
+	/** "준비 완료" 도장이 찍힐 때 소리. 대기 중이던 사람이 준비했을 때만 낸다. 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> ReadySound;
+
 	/** 디자이너 미리보기: 빈 자리로 보기. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI|Preview")
 	bool bPreviewEmpty = false;
@@ -137,4 +144,12 @@ protected:
 private:
 	/** 보이기(클릭은 통과시킴) / 자리까지 비우기. 꼬리표는 줄 안에 있어서 숨기면 옆 꼬리표가 앞으로 온다. */
 	static void SetShown(UWidget* Widget, bool bShow);
+
+	/** 지난번에 보여 준 사람과 준비 상태. 같은 사람이 대기 중 → 준비 완료로 바뀔 때만 도장 소리를 낸다.
+	 *  (로비 화면이 0.1초마다 다시 채워도, 로비를 처음 열 때 이미 준비한 사람이 있어도 조용하게) */
+	FString ShownPlayerName;
+	bool bShownReady = false;
+
+	/** "준비 완료" 도장이 떨어지는 중이면 true. 닿는 순간 소리를 한 번만 내고 끈다. */
+	bool bStampLanding = false;
 };

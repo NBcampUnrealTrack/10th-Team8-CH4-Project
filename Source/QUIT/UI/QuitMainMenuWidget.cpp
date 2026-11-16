@@ -1,6 +1,7 @@
 // QuitMainMenuWidget.cpp
 #include "UI/QuitMainMenuWidget.h"
 #include "UI/QuitNicknameSubsystem.h"        // 맵이 바뀌어도 닉네임이 남게
+#include "FrameWork/QTGameInstance.h"         // 성은님 GameInstance 닉네임도 같은 값으로 맞추려고 (성은님 파트)
 #include "Engine/GameInstance.h"
 #include "Components/Button.h"
 #include "Components/EditableTextBox.h"
@@ -28,6 +29,9 @@ namespace
 void UQuitMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+
+	// 16:10처럼 폭이 좁은 화면에서 양옆이 잘리지 않게 1920 × 1080 화면을 맞춰 줄인다.
+	bFitDesignBox = true;
 
 	// 버튼이 눌리면 Handle…Clicked가 불리게 연결한다.
 	if (HostButton)
@@ -60,6 +64,9 @@ void UQuitMainMenuWidget::NativeConstruct()
 
 	LoadLastInput();
 	ShowMessage(FText::GetEmpty());
+
+	// 화면이 켜질 때 부드럽게 밝아진다.
+	PlayMotion(this, 0.4f, 0.f, 1.f, FVector2D::ZeroVector, 0.f);
 
 	// 메뉴는 마우스로 고르고 키보드로 이름을 친다. → 커서를 보이고, 입력을 이 화면에만 보낸다. (뒤의 빈 맵은 조작할 게 없음)
 	// 키보드는 닉네임 칸이 받는다. → 켜자마자 바로 이름을 칠 수 있다.
@@ -206,6 +213,14 @@ void UQuitMainMenuWidget::RememberNickname(const FString& Nickname) const
 		{
 			NicknameSubsystem->SetNickname(Nickname);
 		}
+	}
+
+	// 성은님 GameInstance에도 같은 닉네임을 넣는다. 방장은 GameMode가, 참가자는 PlayerState가 이 값을 서버에 보낸다.
+	// 안 넣으면 GameInstance가 시작할 때 만든 랜덤 닉네임이 가서, 순서에 따라 메뉴에서 쓴 이름이 덮인다.
+	// (메뉴 맵에는 QT 게임 상태가 없어서 저장만 된다. 성은님 쪽 주석에도 메뉴에서 이걸 부르면 된다고 되어 있다)
+	if (UQTGameInstance* QTGameInstance = GetGameInstance<UQTGameInstance>())
+	{
+		QTGameInstance->set_nickname(Nickname);
 	}
 }
 

@@ -1,5 +1,6 @@
 // QuitLobbyCardWidget.cpp
 #include "UI/QuitLobbyCardWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "Components/Border.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
@@ -64,6 +65,37 @@ void UQuitLobbyCardWidget::SetPlayer(const FQuitLobbyPlayer& Player)
 	{
 		ReadyStamp->SetRenderTransformAngle(ReadyStampAngle);
 	}
+
+	// 같은 사람이 대기 중이었다가 방금 준비했으면: 도장이 크게 들렸다가 카드 위로 쾅. 닿는 순간 소리는 OnMotionFinished에서
+	const FString Name = Player.PlayerName.ToString();
+	if (Player.bReady && !bShownReady && Name == ShownPlayerName)
+	{
+		bStampLanding = true;
+		PlayMotion(ReadyStamp, 0.14f, 0.f, 2.4f, FVector2D::ZeroVector, 0.f, EQuitMotionEase::In);
+	}
+	else if (!Player.bReady && bStampLanding)
+	{
+		// 떨어지는 도중에 준비를 취소했으면 소리 없이 멈춘다.
+		bStampLanding = false;
+		FinishMotion(ReadyStamp);
+	}
+	ShownPlayerName = Name;
+	bShownReady = Player.bReady;
+}
+
+void UQuitLobbyCardWidget::OnMotionFinished(UWidget* Target)
+{
+	Super::OnMotionFinished(Target);
+
+	if (Target != ReadyStamp || !bStampLanding)
+	{
+		return;
+	}
+
+	// 한 번만: 아래 튕김이 끝날 때 다시 불려도 소리가 또 나지 않게 먼저 끈다.
+	bStampLanding = false;
+	PlayUISound(ReadySound);
+	PlayMotion(ReadyStamp, 0.12f, 0.f, 1.1f, FVector2D::ZeroVector, -1.f);
 }
 
 void UQuitLobbyCardWidget::SetEmpty(int32 SeatNumber)
@@ -93,6 +125,12 @@ void UQuitLobbyCardWidget::SetEmpty(int32 SeatNumber)
 	SetShown(HostBadge, false);
 	SetShown(ReadyStamp, false);
 	SetShown(WaitingStamp, false);
+
+	// 빈 자리가 되면 기억도 지운다. (다음에 들어온 사람이 이미 준비한 상태여도 소리 안 냄)
+	ShownPlayerName.Reset();
+	bShownReady = false;
+	bStampLanding = false;
+	FinishMotion(ReadyStamp);
 }
 
 void UQuitLobbyCardWidget::SetShown(UWidget* Widget, bool bShow)
