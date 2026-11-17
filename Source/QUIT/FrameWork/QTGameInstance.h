@@ -1,8 +1,12 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/EngineBaseTypes.h"
 #include "Engine/GameInstance.h"
 #include "QTGameInstance.generated.h"
+
+class UNetDriver;
+class UWorld;
 
 /** 게임을 실행하는 동안 유지할 로컬 정보를 관리함 **/
 UCLASS()
@@ -16,6 +20,9 @@ public:
 
 	/** 실행할 때 기본 닉네임을 한 번 생성함 **/
 	virtual void Init() override;
+
+	/** 엔진 실패 이벤트 연결을 해제함 **/
+	virtual void Shutdown() override;
 
 	/** 로컬 닉네임을 저장하고, 대기실에 있다면 자기 PlayerState에 제출함 **/
 	UFUNCTION(BlueprintCallable, Category = "QT|Nickname")
@@ -40,6 +47,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Room")
 	bool is_in_room() const;
 
+	/** 방 진입 요청 기록만 정리함. 실제 연결 종료나 맵 이동은 호출하는 쪽에서 처리해야 함 **/
+	UFUNCTION(BlueprintCallable, Category = "QT|Room")
+	void clear_room_entry_request();
+
 	/** 이번 게임 실행에서 튜토리얼 팝업을 이미 표시했는지 **/
 	bool has_shown_tutorial_this_run() const;
 
@@ -47,6 +58,12 @@ public:
 	void mark_tutorial_shown_this_run();
 
 protected:
+	/** 접속 실패 시 방 진입 요청 기록을 정리함 **/
+	void handle_network_failure(UWorld* in_world, UNetDriver* in_net_driver, ENetworkFailure::Type in_failure_type, const FString& in_error_string);
+
+	/** 맵 이동 실패 시 방 진입 요청 기록을 정리함 **/
+	void handle_travel_failure(UWorld* in_world, ETravelFailure::Type in_failure_type, const FString& in_error_string);
+
 	/** 기본 닉네임을 만들 때 무작위로 선택할 이름 목록 **/
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "QT|Nickname")
 	TArray<FString> default_nicknames;

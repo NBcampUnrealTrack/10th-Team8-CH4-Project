@@ -1,5 +1,6 @@
 ﻿#include "QTGameInstance.h"
 
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -146,7 +147,24 @@ void UQTGameInstance::Init()
 	// 맵 이동에는 유지되지만 게임을 다시 실행하면 새 값이 만들어진다.
 	reconnect_id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
 
+	if (GEngine)
+	{
+		GEngine->OnNetworkFailure().AddUObject(this, &UQTGameInstance::handle_network_failure);
+		GEngine->OnTravelFailure().AddUObject(this, &UQTGameInstance::handle_travel_failure);
+	}
+
 	UE_LOG(LogTemp, Log, TEXT("!! 닉네임 생성: %s"), *nickname);
+}
+
+void UQTGameInstance::Shutdown()
+{
+	if (GEngine)
+	{
+		GEngine->OnNetworkFailure().RemoveAll(this);
+		GEngine->OnTravelFailure().RemoveAll(this);
+	}
+
+	Super::Shutdown();
 }
 
 void UQTGameInstance::set_nickname(const FString& in_nickname)
@@ -210,6 +228,13 @@ bool UQTGameInstance::host_room()
 		return false;
 	}
 
+	/** 이동 요청을 이미 했다면 월드가 아직 단독 실행이어도 다시 요청하지 않음 **/
+	if (room_entry_requested)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 방 만들기 거부: 이전 방 진입 요청을 처리 중이거나 이미 방에 들어갔습니다."));
+		return false;
+	}
+
 	/** MainMap을 리슨 서버로 다시 열고, GameInstance에 방 진입 요청을 기억함 **/
 	room_entry_requested = true;
 
@@ -227,6 +252,13 @@ bool UQTGameInstance::join_room_by_ip(const FString& in_address)
 	if (!IsValid(world) || !IsValid(local_controller) || !local_controller->IsLocalController() || world->GetNetMode() != NM_Standalone)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("!! IP 참가 거부: 단독 실행 중인 로컬 메뉴에서만 시작할 수 있습니다."));
+		return false;
+	}
+
+	/** 진행 중인 IP 참가뿐 아니라 방 만들기 요청과도 겹치지 않도록 함 **/
+	if (room_entry_requested)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("!! IP 참가 거부: 이전 방 진입 요청을 처리 중이거나 이미 방에 들어갔습니다."));
 		return false;
 	}
 
@@ -262,6 +294,46 @@ bool UQTGameInstance::is_in_room() const
 
 	/** 버튼 클릭만으로 접속 성공이라 판단하지 않고 현재 월드의 네트워크 모드도 확인함 **/
 	return world->GetNetMode() == NM_ListenServer || world->GetNetMode() == NM_Client;
+}
+
+void UQTGameInstance::clear_room_entry_request()
+{
+	room_entry_requested = false;
+	UE_LOG(LogTemp, Log, TEXT("!! 로컬 방 진입 요청 기록 정리"));
+}
+
+void UQTGameInstance::handle_network_failure(UWorld* in_world, UNetDriver* in_net_driver, ENetworkFailure::Type in_failure_type, const FString& in_error_string)
+{
+	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
+	if (in_world && in_world != GetWorld())
+	{
+		return;
+	}
+
+	if (!room_entry_requested)
+	{
+		return;
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("!! 방 접속 실패: %s"), *in_error_string);
+	clear_room_entry_request();
+}
+
+void UQTGameInstance::handle_travel_failure(UWorld* in_world, ETravelFailure::Type in_failure_type, const FString& in_error_string)
+{
+	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
+	if (in_world && in_world != GetWorld())
+	{
+		return;
+	}
+
+	if (!room_entry_requested)
+	{
+		return;
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("!! 방 이동 실패: %s"), *in_error_string);
+	clear_room_entry_request();
 }
 
 bool UQTGameInstance::has_shown_tutorial_this_run() const
