@@ -11,6 +11,7 @@
 #include "EngineUtils.h"
 #include "TimerManager.h"
 #include "Net/UnrealNetwork.h"
+#include "FrameWork/QTPlayerState.h"
 
 /** 생성자: AI 컨트롤러 · 회전 · 메시 · 속도 · 태그 · 층 위치 */
 AQUITBossCharacter::AQUITBossCharacter()
@@ -76,6 +77,10 @@ void AQUITBossCharacter::CatchPlayer(AQUITCharacter* Player)
 	if (!HasAuthority() || !IsValid(Player)) return;
 
 	Player->ApplyStun(NagStunDuration, NagStunName);
+	if (AQTPlayerState* VictimPlayerState = Player->GetPlayerState<AQTPlayerState>())
+	{
+		VictimPlayerState->auth_record_boss_stun_received();
+	}
 	LastCatchTimes.Add(Player, GetWorld()->GetTimeSeconds());
 
 	PrintBossDebug(FString::Printf(TEXT("부장: %s 잡음! 잔소리 %.0f초"), *Player->GetName(), NagStunDuration));

@@ -385,6 +385,11 @@ void AQUITCharacter::DoBodySlamHitCheck()
 		// 스턴 + 맞은 사람 사원증에 "몸통 박치기" 표시
 		Victim->ApplyStun(BodySlamStunDuration, BodySlamStunName);
 
+		if (AQTPlayerState* MyPlayerState = GetPlayerState<AQTPlayerState>())
+		{
+			MyPlayerState->auth_record_body_slam_hit();
+		}
+
 		// 사직서 떨어뜨리기는 GameMode(성은)가 처리
 		if (AQTGameMode* GameMode = GetWorld()->GetAuthGameMode<AQTGameMode>())
 		{
