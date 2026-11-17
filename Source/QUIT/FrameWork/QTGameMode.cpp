@@ -13,7 +13,6 @@
 #include "Item/ItemDefinition.h"
 #include "Item/QTConsumableEffect.h"
 
-
 AQTGameMode::AQTGameMode()
 {
 	GameStateClass = AQTGameState::StaticClass();
@@ -100,6 +99,10 @@ void AQTGameMode::Logout(AController* Exiting)
 				progress.quit_ready = exiting_player_state->is_quit_ready();
 				progress.quit_ready_time = exiting_player_state->get_quit_ready_time();
 				progress.player_name = exiting_player_state->GetPlayerName();
+				progress.missions_completed = exiting_player_state->get_missions_completed();
+				progress.body_slam_attempts = exiting_player_state->get_body_slam_attempts();
+				progress.body_slam_hits = exiting_player_state->get_body_slam_hits();
+				progress.boss_stuns_received = exiting_player_state->get_boss_stuns_received();
 				pending_reconnect_progress.Add(reconnect_id, progress);
 
 				UE_LOG(LogTemp, Log, TEXT("!! 속 기록 저장. PlayerId: %d / 게이지: %d"),
@@ -206,7 +209,7 @@ void AQTGameMode::Logout(AController* Exiting)
 	}
 }
 
-// 등록된 이탈 기록이 있으면 새 PlayerState에 게이지만 복원한다.
+// 등록된 이탈 기록이 있으면 새 PlayerState에 게이지&통계를 복원한다.
 bool AQTGameMode::register_reconnect_player(AQTPlayerState* in_player, const FString& in_reconnect_id)
 {
 	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
@@ -238,6 +241,16 @@ bool AQTGameMode::register_reconnect_player(AQTPlayerState* in_player, const FSt
 				progress->anger_gauge, progress->quit_ready, progress->quit_ready_time))
 			{
 				UE_LOG(LogTemp, Warning, TEXT("!! 속 게이지 복원 실패. PlayerId: %d"), in_player->GetPlayerId());
+				return false;
+			}
+
+			if (!in_player->auth_restore_match_stats(
+				progress->missions_completed,
+				progress->body_slam_attempts,
+				progress->body_slam_hits,
+				progress->boss_stuns_received))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("!! 속 통계 복원 실패. PlayerId: %d"), in_player->GetPlayerId());
 				return false;
 			}
 
@@ -954,13 +967,17 @@ bool AQTGameMode::report_player_on_exit(APlayerController* in_player_controller)
 
 	for (const FQTPlayerResult& player_result : result.rankings)
 	{
-		UE_LOG(LogTemp, Log,
-			TEXT("!! 최종 순위: %d등 / PlayerId: %d / 퇴사 성공: %s / 게이지: %d"),
+		UE_LOG(LogTemp, Log, TEXT("!! 최종 순위: %d등 / PlayerId: %d / 퇴사 성공: %s / 게이지: %d / 미션: %d / 몸통박치기: %d/%d / 부장 피격 스턴: %d"),
 			player_result.rank,
 			player_result.player_id,
 			player_result.quit_success ? TEXT("O") : TEXT("X"),
-			player_result.anger_gauge);
+			player_result.anger_gauge,
+			player_result.missions_completed,
+			player_result.body_slam_hits,
+			player_result.body_slam_attempts,
+			player_result.boss_stuns_received);
 	}
+
 
 	return true;
 }
@@ -1125,11 +1142,16 @@ void AQTGameMode::check_match_timer()
 
 	for (const FQTPlayerResult& player_result : result.rankings)
 	{
-		UE_LOG(LogTemp, Log, TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d"),
+		UE_LOG(LogTemp, Log, TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d / 미션: %d / 몸통박치기: %d/%d / 부장 피격 스턴: %d"),
 			player_result.rank,
 			player_result.player_id,
-			player_result.anger_gauge);
+			player_result.anger_gauge,
+			player_result.missions_completed,
+			player_result.body_slam_hits,
+			player_result.body_slam_attempts,
+			player_result.boss_stuns_received);
 	}
+
 }
 
 /** 시간 종료로 인한 실패 **/
@@ -1156,6 +1178,10 @@ FQTMatchResult AQTGameMode::build_time_up_result(AQTGameState* in_game_state)
 		player_result.quit_ready = qt_player_state->is_quit_ready();
 		player_result.quit_ready_time = qt_player_state->get_quit_ready_time();
 		player_result.quit_success = false;
+		player_result.missions_completed = qt_player_state->get_missions_completed();
+		player_result.body_slam_attempts = qt_player_state->get_body_slam_attempts();
+		player_result.body_slam_hits = qt_player_state->get_body_slam_hits();
+		player_result.boss_stuns_received = qt_player_state->get_boss_stuns_received();
 
 		result.rankings.Add(player_result);
 	}

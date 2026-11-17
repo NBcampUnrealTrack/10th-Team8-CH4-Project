@@ -161,7 +161,7 @@ void AQTPlayerState::server_set_nickname_Implementation(const FString& in_nickna
 		return;
 	}
 
-	/** 속 URL의 Name 옵션에서 문제가 될 문자와 공백을 제거함 **/
+	/** 접속 URL의 Name 옵션에서 문제가 될 문자와 공백을 제거함 **/
 	FString sanitized_nickname;
 	sanitized_nickname.Reserve(FMath::Min(in_nickname.Len(), 20));
 
@@ -244,6 +244,72 @@ bool AQTPlayerState::auth_restore_reconnect_progress(int32 in_gauge, bool in_qui
 
 	ForceNetUpdate();
 	return true;
+}
+
+void AQTPlayerState::auth_record_mission_completed()
+{
+	if (HasAuthority() && missions_completed < MAX_int32)
+	{
+		++missions_completed;
+	}
+}
+
+void AQTPlayerState::auth_record_body_slam_attempt()
+{
+	if (HasAuthority() && body_slam_attempts < MAX_int32)
+	{
+		++body_slam_attempts;
+	}
+}
+
+void AQTPlayerState::auth_record_body_slam_hit()
+{
+	if (HasAuthority() && body_slam_hits < body_slam_attempts)
+	{
+		++body_slam_hits;
+	}
+}
+
+void AQTPlayerState::auth_record_boss_stun_received()
+{
+	if (HasAuthority() && boss_stuns_received < MAX_int32)
+	{
+		++boss_stuns_received;
+	}
+}
+
+bool AQTPlayerState::auth_restore_match_stats(int32 in_missions_completed, int32 in_body_slam_attempts, int32 in_body_slam_hits, int32 in_boss_stuns_received)
+{
+	if (!HasAuthority() || in_missions_completed < 0 || in_body_slam_attempts < 0 || in_body_slam_hits < 0 || in_body_slam_hits > in_body_slam_attempts || in_boss_stuns_received < 0)
+	{
+		return false;
+	}
+
+	missions_completed = in_missions_completed;
+	body_slam_attempts = in_body_slam_attempts;
+	body_slam_hits = in_body_slam_hits;
+	boss_stuns_received = in_boss_stuns_received;
+	return true;
+}
+
+int32 AQTPlayerState::get_missions_completed() const
+{
+	return missions_completed;
+}
+
+int32 AQTPlayerState::get_body_slam_attempts() const
+{
+	return body_slam_attempts;
+}
+
+int32 AQTPlayerState::get_body_slam_hits() const
+{
+	return body_slam_hits;
+}
+
+int32 AQTPlayerState::get_boss_stuns_received() const
+{
+	return boss_stuns_received;
 }
 
 void AQTPlayerState::auth_add_anger_gauge(int32 in_amount)
@@ -423,7 +489,7 @@ bool AQTPlayerState::auth_consume_general_item(UItemDefinition* in_expected_item
 	return true;
 }
 
-/** 서버 전용. 요구 ID의 미션 아이템을 소모하고 재스폰 정보를 반환함 **/
+/** 서버 전용. 요구 ID의 미션 아이템을 소모하고 재스폰 정보를 반환 **/
 bool AQTPlayerState::auth_take_mission_item(
 	FName in_required_item_id,
 	UItemDefinition*& out_item_definition,

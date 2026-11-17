@@ -52,6 +52,34 @@ public:
 	// 서버에서 이탈 당시 게이지와 최초 100 도달 시각만 복원한다.
 	bool auth_restore_reconnect_progress(int32 in_gauge, bool in_quit_ready, double in_quit_ready_time);
 
+	/** 서버 전용. 확정된 미션 완료를 한 번 기록함 **/
+	void auth_record_mission_completed();
+
+	/** 서버 전용. 유효한 몸통박치기 시도를 한 번 기록함 **/
+	void auth_record_body_slam_attempt();
+
+	/** 서버 전용. 몸통박치기로 한 명 이상 맞힌 시도를 한 번 기록함 **/
+	void auth_record_body_slam_hit();
+
+	/** 서버 전용. 부장에게 실제 적용받은 스턴을 한 번 기록함 **/
+	void auth_record_boss_stun_received();
+
+	/** 서버 전용. 같은 매치에 재접속한 플레이어의 통계만 복원함 **/
+	bool auth_restore_match_stats(int32 in_missions_completed, int32 in_body_slam_attempts, int32 in_body_slam_hits, int32 in_boss_stuns_received);
+
+	/** 서버·클라: 결과 생성용 통계 조회 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Result")
+	int32 get_missions_completed() const;
+
+	UFUNCTION(BlueprintPure, Category = "QT|Result")
+	int32 get_body_slam_attempts() const;
+
+	UFUNCTION(BlueprintPure, Category = "QT|Result")
+	int32 get_body_slam_hits() const;
+
+	UFUNCTION(BlueprintPure, Category = "QT|Result")
+	int32 get_boss_stuns_received() const;
+
 	/** 서버 전용. 빈 칸에 일반 또는 미션 아이템 하나를 저장함 **/
 	bool auth_store_item(UItemDefinition* in_item_definition, AItemPickup* in_source_pickup = nullptr);
 
@@ -171,4 +199,10 @@ protected:
 
 	// 서버에 등록된 식별값. 복제하거나 로그에 출력하지 않는다.
 	FString server_reconnect_id;
+
+	/** 이번 매치의 결과 통계. 서버에서 누적하고 결과 생성 시 FQTPlayerResult에 복사한다 **/
+	int32 missions_completed = 0;
+	int32 body_slam_attempts = 0;
+	int32 body_slam_hits = 0;
+	int32 boss_stuns_received = 0;
 };
