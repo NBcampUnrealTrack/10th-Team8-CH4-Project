@@ -38,6 +38,8 @@ class AQuitHUD;
  * - 사직서를 들었는지(SetHoldingLetter)에 따라 화면 상태가 바뀐다.
  *   (평소: 몸통 박치기만 · 포스트잇 미션 목록 / 든 동안: 몸통 박치기 잠김 + 구르기 · 포스트잇 탈출 체크리스트)
  * - 사직서를 막 들었을 때(false → true)는 "사직서 획득!" 배너가 저절로 뜬다.
+ * - 사직서가 나오기 전에는 몸통 박치기 칸도 잠겨 있다("사직서가 나오면 사용 가능"). 사직서가 나오면 HUD 매니저가 SetSkillsUnlocked(true)로 푼다.
+ *   (캐릭터 코드도 사직서가 나와야 스킬이 나간다. 칸이 "사용 가능"인데 안 나가는 일이 없게 같은 기준을 쓴다)
  * - 탈출 조건은 분노 게이지 100 + 사직서. 사직서는 게이지와 상관없이 들 수 있지만, 정문 위치 표시("1층 정문 32m")는
  *   둘 다 갖췄을 때만 켜진다. 든 채로 게이지가 100이 되는 순간에는 "퇴사 가능!" 배너가 뜬다. 정문은 QuitGate 태그가 붙은 액터.
  * - 엘리베이터 층 선택 창을 열고 닫는다(OpenElevatorPanel · CloseElevatorPanel). 고른 층은 OnElevatorFloorSelected로 알린다.
@@ -56,6 +58,7 @@ class AQuitHUD;
  *   준비 · 나가기 버튼은 OnLobbyReadyClicked · OnLobbyLeaveClicked로 알린다. 들어옴 · 나감 · 준비 소식은 AddLobbyNotice로 한 줄씩 붙인다.
  * - 분노 게이지 순위 칸은 평소엔 숨겨 두고(WBP에서 Visibility Collapsed) Tab으로 켜고 끈다.
  *   (ToggleRanking · ShowRanking · HideRanking. 키는 HUD 매니저가 받는다)
+ *   포스트잇 "오늘의 할 일"도 같이 펴고 접는다. 평소엔 순위 칸 숨김 + 포스트잇 접힘(머리줄만), Tab을 누르면 둘 다 펼쳐진다.
  * - Esc 메뉴를 열고 닫는다(OpenMenu · CloseMenu. 키는 HUD 매니저가 받는다). 화면 전체를 덮고 모든 칸보다 위에 뜬다.
  *   게임은 멈추지 않고, 떠 있는 동안 키보드 · 마우스는 메뉴만 받는다. 결과 화면 · 로비 · 메신저가 떠 있으면 열지 않는다.
  *   메뉴가 떠 있는 동안 밑의 창(엘리베이터 등)이 열리고 닫혀도 입력 모드는 그대로 두고, 메뉴를 닫을 때 밑에 떠 있는 창에 맞게 돌려놓는다.
@@ -107,16 +110,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRanking(const TArray<FQuitRankingEntry>& Entries);
 
-	/** 분노 게이지 순위 칸을 켜고 끈다. (Tab) 켜졌으면 true를 돌려준다. 순위 값이 하나도 없으면 켜지지 않는다. */
+	/** Tab: 순위 칸 + 포스트잇을 같이 펴고 접는다. 펼쳤으면 true를 돌려준다. (순위 값이 하나도 없으면 순위 칸은 안 뜨고 포스트잇만 펴진다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	bool ToggleRanking();
 
-	/** 분노 게이지 순위 칸을 보인다. 클릭은 막지 않는다.
-	 *  순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판을 띄우지 않는다. */
+	/** 분노 게이지 순위 칸을 보이고 포스트잇을 편다. 클릭은 막지 않는다.
+	 *  순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판은 띄우지 않는다. 값이 들어오면 그때 뜬다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ShowRanking();
 
-	/** 분노 게이지 순위 칸을 숨긴다. 자리도 차지하지 않는다. */
+	/** 분노 게이지 순위 칸을 숨기고(자리도 차지하지 않음) 포스트잇을 접는다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideRanking();
 
@@ -185,7 +188,7 @@ public:
 	/** 내가 사직서를 들었는지에 따라 화면을 바꾼다.
 	 *  true:  몸통 박치기 잠김 · 구르기 칸 나타남 · 사직서 알림 "내가 들고 있어요" · 분노 게이지가 100이면 정문 위치 표시 켜짐
 	 *         · 포스트잇이 탈출 체크리스트("분노 게이지 100 채우기" · "사직서 들고 정문으로!")로 바뀜
-	 *  false: 몸통 박치기 다시 사용 · 구르기 칸 숨김 · 정문 위치 표시 꺼짐 · 포스트잇이 미션 목록으로 돌아옴
+	 *  false: 몸통 박치기 다시 사용(사직서가 나오기 전이면 계속 잠김) · 구르기 칸 숨김 · 정문 위치 표시 꺼짐 · 포스트잇이 미션 목록으로 돌아옴
 	 *         (놓은 뒤 사직서가 어디 있는지는 ShowLetterOnFloor / ShowLetterHolder로 따로 바꾼다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetHoldingLetter(bool bHolding);
@@ -193,6 +196,12 @@ public:
 	/** 지금 사직서를 든 화면이면 true */
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	bool IsHoldingLetter() const;
+
+	/** 스킬이 풀렸는지(사직서가 나왔는지)에 따라 몸통 박치기 칸을 잠그고 푼다.
+	 *  false: 몸통 박치기 잠김 + "사직서가 나오면 사용 가능"(SkillsLockedReason) / true: 다시 사용 (사직서를 든 동안은 그대로 잠김)
+	 *  처음엔 잠긴 채로 시작한다. 사직서가 나오면 HUD 매니저가 true로 불러 주니까, 보통은 따로 부를 일이 없다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetSkillsUnlocked(bool bUnlocked);
 
 	/** "사직서 획득!" 배너를 띄운다. 아래 줄은 마지막으로 받은 분노 게이지로 고른다.
 	 *  (100이면 LetterBannerReadyText, 아니면 LetterBannerNotReadyText)
@@ -477,9 +486,18 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "1"))
 	int32 QuitAnger = 100;
 
+	/** 사직서가 나오기 전 몸통 박치기 칸의 잠김 이유. Shift+Enter로 줄을 바꿀 수 있다.
+	 *  (사직서를 든 동안의 잠김 이유는 BodySlamSlot의 Details → Locked Reason) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (MultiLine = "true"))
+	FText SkillsLockedReason = FText::FromString(TEXT("사직서가 나오면\n사용 가능"));
+
 	/** 디자이너 미리보기: 사직서를 든 화면으로 보기. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	bool bPreviewHoldingLetter = false;
+
+	/** 디자이너 미리보기: 사직서가 나오기 전 화면으로 보기(몸통 박치기 잠김). 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewSkillsLocked = false;
 
 private:
 	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 화면을 어둡게 한다. 고른 층은 다 어두워질 때까지 기억해 둔다. */
@@ -543,6 +561,10 @@ private:
 	/** 정문 위치 표시를 탈출 조건(사직서 + 분노 게이지 100)을 갖췄을 때만 켠다. */
 	void RefreshGateMarker();
 
+	/** 몸통 박치기 칸을 지금 상태에 맞게 잠그고 푼다. 못 쓰는 이유가 두 가지라 이유 문장도 같이 고른다.
+	 *  사직서를 든 동안 → 칸의 Locked Reason / 사직서가 나오기 전 → SkillsLockedReason / 둘 다 아니면 풀림 */
+	void RefreshBodySlamLock();
+
 	/** 마지막으로 받은 남은 근무 시간(초). 게임 로그 시각을 찍을 때 쓴다. */
 	float LastRemainingSeconds = 0.f;
 
@@ -551,6 +573,9 @@ private:
 
 	/** 지금 사직서를 든 화면인지. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */
 	bool bHoldingLetter = false;
+
+	/** 스킬이 풀렸는지(사직서가 나왔는지). 처음엔 잠김. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */
+	bool bSkillsUnlocked = false;
 
 	/** 지금 층. SetCurrentFloor로 받은 값 (-1 = 아직 모름) */
 	int32 CurrentFloor = INDEX_NONE;
@@ -566,4 +591,8 @@ private:
 
 	/** 순위 값이 하나라도 들어왔는지. 없으면 Tab을 눌러도 빈 판을 띄우지 않는다. */
 	bool bHasRankingEntries = false;
+
+	/** Tab으로 펼친 상태인지 (순위 칸 + 포스트잇). 순위 칸이 실제로 떠 있는지와 따로 기억한다.
+	 *  순위 값이 없어서 순위 칸이 못 뜬 테스트 맵에서도 포스트잇은 Tab으로 펴고 접을 수 있게 */
+	bool bTabInfoShown = false;
 };

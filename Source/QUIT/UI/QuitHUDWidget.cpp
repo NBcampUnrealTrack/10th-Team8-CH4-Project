@@ -26,9 +26,23 @@ void UQuitHUDWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 
+	// 디자이너: Preview Skills Locked를 켜면 사직서가 나오기 전 화면(몸통 박치기 잠김)을 미리 본다. 끄면 스킬이 풀린 화면.
+	// 게임: 기억해 둔 값을 그대로 쓴다. (처음엔 잠김. 사직서가 나오면 HUD 매니저가 풀어 준다)
+	if (IsDesignTime())
+	{
+		bSkillsUnlocked = !bPreviewSkillsLocked;
+	}
+
 	// 디자이너: Preview Holding Letter로 사직서를 든 화면을 미리 본다.
-	// 게임: 기억해 둔 상태(처음엔 사직서 없음)로 맞춘다. → 시작하면 구르기 칸이 숨는다.
+	// 게임: 기억해 둔 상태(처음엔 사직서 없음)로 맞춘다. → 시작하면 구르기 칸이 숨고, 몸통 박치기 칸은 사직서가 나올 때까지 잠긴다.
 	SetHoldingLetter(IsDesignTime() ? bPreviewHoldingLetter : bHoldingLetter);
+
+	// 게임: 포스트잇 접힘을 Tab 상태에 맞춘다. (처음엔 안 펼침 → 접힌 채로 시작. 소리 · 움직임 없이)
+	// 디자이너에서는 포스트잇의 Preview Folded를 그대로 둔다.
+	if (!IsDesignTime() && PostItWidget)
+	{
+		PostItWidget->SetFolded(!bTabInfoShown, false);
+	}
 }
 
 void UQuitHUDWidget::NativeOnInitialized()
@@ -216,40 +230,65 @@ void UQuitHUDWidget::SetRanking(const TArray<FQuitRankingEntry>& Entries)
 		RankingWidget->SetRanking(Entries);
 	}
 
-	// 값이 하나도 없으면 빈 판을 띄우지 않는다. 켜져 있다가 비면 닫는다.
+	// 값이 하나도 없으면 빈 판을 띄우지 않는다. 켜져 있다가 비면 순위 칸만 닫는다. (포스트잇은 Tab 상태 그대로)
+	// 펼친 상태에서 값이 처음 들어오면 그때 순위 칸을 띄운다.
 	bHasRankingEntries = Entries.Num() > 0;
-	if (!bHasRankingEntries)
+	if (RankingWidget)
 	{
-		HideRanking();
+		if (!bHasRankingEntries)
+		{
+			RankingWidget->HideWidget();
+		}
+		else if (bTabInfoShown && !IsRankingShown())
+		{
+			RankingWidget->ShowWidget();
+		}
 	}
 }
 
 bool UQuitHUDWidget::ToggleRanking()
 {
-	if (IsRankingShown())
+	// 순위 칸이 실제로 떠 있는지가 아니라 Tab으로 펼친 상태인지로 정한다. (순위 값이 없는 테스트 맵에서도 포스트잇이 접히고 펴지게)
+	if (bTabInfoShown)
 	{
 		HideRanking();
 		return false;
 	}
 
 	ShowRanking();
-	return IsRankingShown();
+	return true;
 }
 
 void UQuitHUDWidget::ShowRanking()
 {
+	bTabInfoShown = true;
+
 	// 순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판을 띄우지 않는다.
 	if (RankingWidget && bHasRankingEntries)
 	{
 		RankingWidget->ShowWidget();
 	}
+
+	// 포스트잇 "오늘의 할 일"도 같이 편다. (Tab = 순위 · 할 일 같이 보기)
+	if (PostItWidget)
+	{
+		PostItWidget->SetFolded(false);
+	}
 }
 
 void UQuitHUDWidget::HideRanking()
 {
+	bTabInfoShown = false;
+
 	if (RankingWidget)
 	{
 		RankingWidget->HideWidget();
+	}
+
+	// 포스트잇도 같이 접는다. 제목 · 층 탭과 "Tab: 펼치기 · 순위"만 남는다.
+	if (PostItWidget)
+	{
+		PostItWidget->SetFolded(true);
 	}
 }
 
@@ -398,10 +437,8 @@ void UQuitHUDWidget::SetHoldingLetter(bool bHolding)
 	bHoldingLetter = bHolding;
 
 	// 사직서를 든 동안: 몸통 박치기는 잠그고, 구르기 칸을 보여 준다.
-	if (BodySlamSlot)
-	{
-		BodySlamSlot->SetLocked(bHolding);
-	}
+	// 몸통 박치기는 사직서가 나오기 전에도 잠겨 있어야 해서, 잠김은 RefreshBodySlamLock 한 곳에서 정한다.
+	RefreshBodySlamLock();
 	if (RollSlot)
 	{
 		if (bHolding)
@@ -445,6 +482,36 @@ void UQuitHUDWidget::SetHoldingLetter(bool bHolding)
 bool UQuitHUDWidget::IsHoldingLetter() const
 {
 	return bHoldingLetter;
+}
+
+void UQuitHUDWidget::SetSkillsUnlocked(bool bUnlocked)
+{
+	bSkillsUnlocked = bUnlocked;
+	RefreshBodySlamLock();
+}
+
+void UQuitHUDWidget::RefreshBodySlamLock()
+{
+	if (!BodySlamSlot)
+	{
+		return;
+	}
+
+	// 든 동안을 먼저 본다. 사직서를 들었으면 이미 나온 것이고, 지금 못 쓰는 진짜 이유도 "들고 있어서"라서.
+	if (bHoldingLetter)
+	{
+		// 칸의 Details에 적어 둔 이유: "사직서를 든 동안 사용 불가"
+		BodySlamSlot->SetLocked(true);
+	}
+	else if (!bSkillsUnlocked)
+	{
+		// 사직서가 나오기 전: "사직서가 나오면 사용 가능" (언제 풀리는지 알려 준다)
+		BodySlamSlot->SetLockedWithReason(SkillsLockedReason);
+	}
+	else
+	{
+		BodySlamSlot->SetLocked(false);
+	}
 }
 
 void UQuitHUDWidget::ShowLetterBanner()

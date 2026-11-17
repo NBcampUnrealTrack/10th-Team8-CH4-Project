@@ -18,6 +18,8 @@ class UMaterialInstanceDynamic;
  * - StartCooldown을 한 번만 부르면 링이 다시 차오르는 것과 남은 초 표시는 이 위젯이 알아서 한다.
  * - SetLocked(true)면 못 쓰는 칸이 된다: 아이콘을 흐리게, 자물쇠 표시, 키 상자를 회색, 상태 문장을 빨간 잠김 이유로.
  *   (예: 사직서를 든 동안 몸통 박치기)
+ * - 잠김 이유는 보통 Details의 LockedReason을 쓰고, 다른 이유로 잠글 때는 SetLockedWithReason에 문장을 넘긴다.
+ *   (예: 사직서가 나오기 전 몸통 박치기 "사직서가 나오면 사용 가능")
  * - 몸통 박치기 · 구르기 칸이 같은 위젯을 쓰고, 이름 · 키 · 아이콘 · 쿨타임 · 안내 · 잠김 이유는 칸을 놓은 곳의 Details에서 정한다.
  * - 쿨타임 링은 머티리얼 M_UI_CooldownRing의 Percent 값(0 ~ 1)으로 그린다.
  *   Percent를 바꾸는 머티리얼 사본(MID)은 게임에서만 만든다. (디자이너에서는 머티리얼 기본값이 보인다)
@@ -43,6 +45,11 @@ public:
 	/** 칸을 잠그거나 푼다. 잠기면 흐린 아이콘 + 자물쇠 + 회색 키 상자 + 빨간 잠김 이유(LockedReason)를 보여 준다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetLocked(bool bInLocked);
+
+	/** 칸을 잠그고, 잠김 이유를 LockedReason 대신 Reason으로 보여 준다. 다시 풀 때는 SetLocked(false)
+	 *  (같은 칸이 이유가 다른 잠김을 두 가지 가질 때 쓴다. 예: 몸통 박치기 "사직서가 나오면 사용 가능" / "사직서를 든 동안 사용 불가") */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetLockedWithReason(const FText& Reason);
 
 	/** 지금 잠겨 있으면 true */
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
@@ -179,4 +186,7 @@ private:
 
 	/** 잠겨 있는지. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */
 	bool bLocked = false;
+
+	/** SetLockedWithReason으로 받은 잠김 이유. 비어 있으면 Details의 LockedReason을 보여 준다. */
+	FText ShownLockedReason;
 };

@@ -4,6 +4,7 @@
 #include "Components/DynamicEntryBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Sound/SoundBase.h"
 
 void UQuitPostItWidget::NativePreConstruct()
 {
@@ -15,6 +16,7 @@ void UQuitPostItWidget::NativePreConstruct()
 	{
 		bHoldingLetter = bPreviewHolding;
 		bAngerFull = bPreviewAngerFull;
+		bFolded = bPreviewFolded;
 		ApplyHoldState();
 		return;
 	}
@@ -64,6 +66,36 @@ void UQuitPostItWidget::SetAngerFull(bool bFull)
 	ApplyHoldState();
 }
 
+void UQuitPostItWidget::SetFolded(bool bInFolded, bool bPlayEffects)
+{
+	if (bFolded == bInFolded)
+	{
+		return;
+	}
+	bFolded = bInFolded;
+	ApplyHoldState();
+
+	if (!bPlayEffects)
+	{
+		return;
+	}
+
+	// 접고 펴는 소리 (종이 소리를 넣으면 포스트잇을 넘기는 느낌)
+	PlayUISound(bFolded ? FoldSound : UnfoldSound);
+
+	// 펼 때: 지금 보이게 된 내용(미션 목록 또는 탈출 체크리스트)이 살짝 위에서 내려오며 나타난다.
+	// 레이아웃은 한 번에 바뀌고 그림만 움직여서(Render Transform) 0.1초마다 목록이 바뀌어도 흔들리지 않는다.
+	if (!bFolded)
+	{
+		PlayMotion(bHoldingLetter ? HoldChecklist.Get() : static_cast<UWidget*>(TodoList.Get()), 0.18f, 0.f, 1.f, FVector2D(0.f, -8.f), 0.f);
+	}
+}
+
+bool UQuitPostItWidget::IsFolded() const
+{
+	return bFolded;
+}
+
 void UQuitPostItWidget::SetFloorTab(int32 FloorIndex)
 {
 	// 층 번호 순서대로 (0 = B1, 1 = 1층, 2 = 2층, 3 = 3층)
@@ -88,14 +120,21 @@ void UQuitPostItWidget::ApplyHoldState()
 
 	// 사직서를 든 동안: 층 탭 · 미션 목록 · 꼬리글을 숨기고 탈출 체크리스트를 보인다.
 	// 제목 "오늘의 할 일"은 둘 다에서 그대로 쓴다.
+	// 접혀 있으면: 미션 목록 · 체크리스트를 숨기고 제목 · 층 탭(지금 층 동그라미)과 펴는 법(꼬리글)만 남긴다.
 	const bool bShowTodo = !bHoldingLetter;
 	SetShown(TabB1, bShowTodo);
 	SetShown(Tab1F, bShowTodo);
 	SetShown(Tab2F, bShowTodo);
 	SetShown(Tab3F, bShowTodo);
-	SetShown(TodoList, bShowTodo);
-	SetShown(FooterText, bShowTodo);
-	SetShown(HoldChecklist, bHoldingLetter);
+	SetShown(TodoList, bShowTodo && !bFolded);
+	SetShown(HoldChecklist, bHoldingLetter && !bFolded);
+
+	// 꼬리글: 접혔으면 펴는 법, 펼쳤으면 접는 법. 사직서를 든 채 펼쳤을 때는 체크리스트만 보이게 숨긴다. (예전과 같음)
+	if (FooterText)
+	{
+		FooterText->SetText(bFolded ? FoldedFooterText : UnfoldedFooterText);
+	}
+	SetShown(FooterText, bFolded || bShowTodo);
 
 	// "분노 게이지 100 채우기": 100이면 줄을 긋고 흐리게 한다. (미션 줄의 완료 모양과 같게)
 	if (HoldAngerText)

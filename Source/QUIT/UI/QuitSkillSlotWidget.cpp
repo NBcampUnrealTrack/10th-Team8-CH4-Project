@@ -97,6 +97,16 @@ bool UQuitSkillSlotWidget::IsOnCooldown() const
 void UQuitSkillSlotWidget::SetLocked(bool bInLocked)
 {
 	bLocked = bInLocked;
+
+	// 이유를 따로 받지 않았으니 Details에 적어 둔 잠김 이유(LockedReason)로 돌아간다.
+	ShownLockedReason = FText::GetEmpty();
+	ApplyState();
+}
+
+void UQuitSkillSlotWidget::SetLockedWithReason(const FText& Reason)
+{
+	bLocked = true;
+	ShownLockedReason = Reason;
 	ApplyState();
 }
 
@@ -149,7 +159,8 @@ void UQuitSkillSlotWidget::ApplyState()
 	{
 		if (bLocked)
 		{
-			StatusText->SetText(LockedReason);
+			// SetLockedWithReason으로 받은 이유가 있으면 그것, 없으면 Details의 잠김 이유
+			StatusText->SetText(ShownLockedReason.IsEmpty() ? LockedReason : ShownLockedReason);
 			StatusText->SetColorAndOpacity(FSlateColor(LockedColor));
 		}
 		else

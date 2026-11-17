@@ -11,6 +11,7 @@ class UQuitTodoTabWidget;
 class USizeBox;
 class UTextBlock;
 class UWidget;
+class USoundBase;
 
 /**
  * HUD 왼쪽 포스트잇 "오늘의 할 일" (WBP_HUD_PostIt의 부모, 담당: UI 파트)
@@ -18,6 +19,8 @@ class UWidget;
  * - 그 층 미션을 받은 수만큼 줄로 만든다. 층마다 미션 수가 달라서 Dynamic Entry Box를 쓴다.
  * - 사직서를 든 동안(SetHoldingLetter)은 층 탭 · 미션 목록 · 꼬리글 대신 탈출 체크리스트를 보여 준다.
  *   "분노 게이지 100 채우기"(100이 되면 줄을 긋는다) + 빨간 "사직서 들고 정문으로!". 종이도 시안처럼 좁아진다.
+ * - 접었다 펼 수 있다(SetFolded). 접으면 제목 · 층 탭과 꼬리글("Tab: 펼치기 · 순위")만 남고 미션 목록 · 체크리스트가 숨는다.
+ *   HUD가 Tab(순위 칸)과 같이 접고 편다. 게임은 접힌 채로 시작한다. (화면을 가리지 않게. 가까운 미션은 화살표가 알려 줌)
  */
 UCLASS(Abstract)
 class QUIT_API UQuitPostItWidget : public UQuitUserWidget
@@ -39,6 +42,15 @@ public:
 	 *  사직서를 안 든 동안에도 기억해 뒀다가, 들었을 때 바로 맞는 모양으로 보여 준다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetAngerFull(bool bFull);
+
+	/** 포스트잇을 접거나 편다. 접으면 제목 · 층 탭과 꼬리글만 남는다.
+	 *  bPlayEffects: 펼 때 목록이 살짝 내려오며 나타나는 움직임과 접고 펴는 소리. 시작할 때 맞춰 두는 것처럼 조용히 바꿀 때는 false */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetFolded(bool bInFolded, bool bPlayEffects = true);
+
+	/** 지금 접혀 있으면 true */
+	UFUNCTION(BlueprintPure, Category = "Quit|UI")
+	bool IsFolded() const;
 
 protected:
 	/** 게임에서는 동그라미 없이, 미션 줄 없이 시작한다. 디자이너에서는 Preview Holding으로 체크리스트 모양을 미리 본다. */
@@ -104,11 +116,31 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	bool bPreviewAngerFull = true;
 
+	/** 디자이너 미리보기: 접힌 모양으로 보기. 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewFolded = false;
+
+	/** 꼬리글: 접혔을 때 (펴는 법) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText FoldedFooterText = FText::FromString(TEXT("Tab: 펼치기 · 순위"));
+
+	/** 꼬리글: 펼쳤을 때 (접는 법) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	FText UnfoldedFooterText = FText::FromString(TEXT("Tab: 접기"));
+
+	/** 펼 때 소리. 비우면 안 난다. (예: SFX_UI_PaperOpen) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> UnfoldSound;
+
+	/** 접을 때 소리. 비우면 안 난다. (예: SFX_UI_PaperClose) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> FoldSound;
+
 private:
 	/** FloorIndex 탭에만 동그라미를 친다. (범위 밖 숫자면 전부 끈다) */
 	void SetFloorTab(int32 FloorIndex);
 
-	/** 기억해 둔 상태(bHoldingLetter · bAngerFull)대로 탭 · 목록 · 꼬리글 · 체크리스트 · 종이 폭을 바꾼다. */
+	/** 기억해 둔 상태(bHoldingLetter · bAngerFull · bFolded)대로 탭 · 목록 · 꼬리글 · 체크리스트 · 종이 폭을 바꾼다. */
 	void ApplyHoldState();
 
 	/** 위젯이 있으면 bShow에 따라 보이거나 숨긴다. */
@@ -119,6 +151,9 @@ private:
 
 	/** 분노 게이지가 100인지 (체크리스트 첫 줄에 줄을 긋는지) */
 	bool bAngerFull = false;
+
+	/** 지금 접혀 있는지. 게임은 접힌 채로 시작한다. (디자이너에서는 Preview Folded를 따름) */
+	bool bFolded = true;
 
 	/** 평소 종이 폭. 처음 한 번 PaperSize에서 읽어 둔다. (음수 = 아직 안 읽음, 0 = WBP에서 폭을 정하지 않음) */
 	float NormalPaperWidth = -1.f;

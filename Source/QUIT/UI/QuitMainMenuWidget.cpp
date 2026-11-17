@@ -9,6 +9,8 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/AudioComponent.h"
+#include "Sound/SoundBase.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/ConfigCacheIni.h"
 
@@ -77,6 +79,13 @@ void UQuitMainMenuWidget::NativeConstruct()
 		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		PC->SetInputMode(InputMode);
 		PC->SetShowMouseCursor(true);
+	}
+
+	// 메뉴 배경음: 2D 소리로 튼다. 이미 나오고 있으면(화면이 다시 붙은 경우) 그대로 둔다.
+	// 따로 끄지 않아도 방 만들기 · 참가로 맵이 바뀌면 소리는 맵과 같이 정리된다. (bPersistAcrossLevelTransition = false)
+	if (MenuMusic && !IsValid(MenuMusicComponent))
+	{
+		MenuMusicComponent = UGameplayStatics::SpawnSound2D(this, MenuMusic, 1.f, 1.f, 0.f, nullptr, false, true);
 	}
 }
 

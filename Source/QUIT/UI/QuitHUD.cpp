@@ -30,12 +30,18 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/AudioComponent.h"        // 배경음을 줄이고 키우려고 (FadeIn · FadeOut)
+#include "UI/QuitMissionSoundComponent.h"     // 미션 소리 컴포넌트를 HUD에 붙이려고
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Components/InputComponent.h"        // 순위 칸 키(Tab)를 HUD가 직접 받으려고
 
 // 이 파일 안에서만 쓰는 도우미
 namespace
 {
+	// 실패 소리를 한 번 낸 뒤 다시 낼 수 있을 때까지의 시간(초). 스턴과 사직서 잃음이 같이 생겨도 한 번만 나게
+	constexpr double FailSoundGap = 1.0;
+
 	// 층 번호를 글자로 바꾼다. (0 → "지하 1층", 2 → "2층")
 	FString FloorText(int32 FloorIndex)
 	{
@@ -99,6 +105,9 @@ AQuitHUD::AQuitHUD()
 
 	// 포스트잇에 안 넣는 미션 번호(TodoHiddenMissionNumbers)는 기본으로 없다.
 	// 엘리베이터 · 곳곳 미션도 그 미션이 놓인 층 포스트잇에 나온다. (한 층에 같은 번호가 여러 개면 한 줄로 합침)
+
+	// 미션 소리 컴포넌트. 여기서 만들어 두면 BP_QuitHUD 컴포넌트 목록에 저절로 나온다. (미션별 소리는 BP에서 넣음)
+	MissionSound = CreateDefaultSubobject<UQuitMissionSoundComponent>(TEXT("MissionSound"));
 }
 
 void AQuitHUD::BeginPlay()
@@ -308,8 +317,9 @@ void AQuitHUD::RefreshFromGame()
 	// 머리 위 명찰은 "나"가 누군지 몰라도 된다. (내 명찰은 명찰 컴포넌트가 알아서 숨김) 그래서 내 PlayerState를 기다리기 전에 한다.
 	RefreshNameplates(GameState);
 
-	// 미션 물건 위 화살표도 "나"의 PlayerState 없이 된다. (내 층 · 내 캐릭터 위치만 본다)
+	// 미션 물건 위 화살표도 "나"의 PlayerState 없이 된다. (내 층 · 내 캐릭터 위치만 본다) 바닥 아이템 화살표도 같다.
 	RefreshMissionMarkers();
+	RefreshItemMarkers();
 
 	// 내 PlayerState는 클라이언트에서 조금 늦게 올 수 있다. 와야 "나"인지 알 수 있어서 그때까지 기다린다.
 	const APlayerController* PC = GetOwningPlayerController();
@@ -408,6 +418,9 @@ void AQuitHUD::RefreshMatch(const AQTGameState* GameState)
 			ShowMatchResult(GameState, Result);
 		}
 	}
+
+	// 배경음: 로비 → 경기 중 → 끝남에 맞춰 바꾼다. (같은 곡이면 아무것도 안 함)
+	RefreshMusic(Phase);
 
 	LastPhase = Phase;
 }
@@ -517,6 +530,133 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 
 	// HUD 위젯이 열려 있던 창을 닫고 결과 화면을 띄운 뒤 커서를 보이게 한다. (WBP_HUD에 ResultWidget이 없으면 아무것도 안 함)
 	HUDWidget->ShowResult(Info);
+
+	// 결과 음악은 한 번만. (경기 배경음은 끝남 단계에서 RefreshMusic이 줄이며 끈다)
+	// 결과 화면이 뜨는 순간은 한 번뿐이라, 다른 효과음처럼 처음 읽기를 기다리지 않고 바로 낸다.
+	if (ResultMusic)
+	{
+		UGameplayStatics::PlaySound2D(this, ResultMusic);
+	}
+}
+
+void AQuitHUD::RefreshMusic(EQTMatchPhase Phase)
+{
+	switch (Phase)
+	{
+	case EQTMatchPhase::WaitingToStart:
+		PlayMusic(LobbyMusic);
+		break;
+	case EQTMatchPhase::Playing:
+		PlayMusic(MatchMusic);
+		break;
+	default:
+		// 끝남: 경기 배경음을 줄이며 끈다. 결과 음악(ResultMusic)은 결과 화면이 뜰 때 따로 나온다.
+		PlayMusic(nullptr);
+		break;
+	}
+
+	// 사무실 소음은 경기 중에만 깔아 둔다. (로비 · 결과 화면에서는 줄이며 끔)
+	RefreshAmbience(Phase == EQTMatchPhase::Playing);
+}
+
+void AQuitHUD::PlayMusic(USoundBase* Music)
+{
+	// 같은 곡이 이미 나오고 있으면 그대로 둔다. 0.1초마다 불려서, 안 막으면 매번 처음부터 다시 튼다.
+	if (Music == CurrentMusic)
+	{
+		return;
+	}
+	CurrentMusic = Music;
+
+	// 앞 곡: MusicFadeSeconds 동안 줄어들다가 멈춘다. 멈추면 컴포넌트는 저절로 지워진다. (아래 CreateSound2D의 bAutoDestroy = true)
+	// IsValid: 에셋에 Looping을 안 켜서 곡이 한 번 끝나 저절로 지워진 경우도 있어서 확인한다.
+	if (IsValid(MusicComponent))
+	{
+		MusicComponent->FadeOut(MusicFadeSeconds, 0.f);
+	}
+	MusicComponent = nullptr;
+
+	if (!Music)
+	{
+		return;
+	}
+
+	// 새 곡: 2D 소리(어디에 있든 같은 크기)로 만들어서 커지면서 시작한다.
+	// HUD는 내 화면에만 있어서 내 컴퓨터에서만 들린다. 리슨 서버의 방장이 틀어도 다른 사람에게는 안 간다.
+	// PlaySound2D 대신 CreateSound2D를 쓰는 이유: 컴포넌트를 받아 둬야 다음 곡으로 바꿀 때 줄이며 끌 수 있어서
+	MusicComponent = UGameplayStatics::CreateSound2D(this, Music, 1.f, 1.f, 0.f, nullptr, false, true);
+	if (MusicComponent)
+	{
+		MusicComponent->FadeIn(MusicFadeSeconds);
+	}
+}
+
+void AQuitHUD::RefreshAmbience(bool bWant)
+{
+	// IsValid: 에셋에 Looping을 안 켜서 한 번 끝나 저절로 지워졌으면 다시 튼다.
+	const bool bPlaying = IsValid(AmbienceComponent);
+
+	if (bWant && MatchAmbience && !bPlaying)
+	{
+		// 배경음과 같은 방법: 2D 소리를 만들어서 커지면서 시작. 컴포넌트를 받아 둬야 나중에 줄이며 끌 수 있다.
+		AmbienceComponent = UGameplayStatics::CreateSound2D(this, MatchAmbience, 1.f, 1.f, 0.f, nullptr, false, true);
+		if (AmbienceComponent)
+		{
+			AmbienceComponent->FadeIn(MusicFadeSeconds);
+		}
+	}
+	else if (!bWant && bPlaying)
+	{
+		AmbienceComponent->FadeOut(MusicFadeSeconds, 0.f);
+		AmbienceComponent = nullptr;
+	}
+}
+
+void AQuitHUD::DuckMusic(float Seconds, float Volume)
+{
+	// 지금 나오는 배경음이 없으면 줄일 것도 없다.
+	if (!IsValid(MusicComponent) || Seconds <= 0.f)
+	{
+		return;
+	}
+
+	// AdjustVolume: 곡을 멈추지 않고 크기만 0.3초 동안 바꾼다. (FadeOut은 끝나면 곡이 멈춰서 안 씀)
+	MusicComponent->AdjustVolume(0.3f, FMath::Clamp(Volume, 0.f, 1.f));
+	DuckedMusicComponent = MusicComponent.Get();
+
+	// Seconds 뒤에 되돌린다. 같은 타이머를 다시 걸면 앞 것은 취소돼서, 겹쳐 불려도 마지막 소리가 끝날 때 한 번만 되돌린다.
+	GetWorldTimerManager().SetTimer(MusicDuckTimer, this, &AQuitHUD::RestoreMusicVolume, Seconds, false);
+}
+
+void AQuitHUD::RestoreMusicVolume()
+{
+	// 그 사이 경기 단계가 바뀌어 다른 곡이 됐으면(새 곡은 원래 크기로 시작) 건드리지 않는다.
+	if (IsValid(MusicComponent) && MusicComponent == DuckedMusicComponent.Get())
+	{
+		MusicComponent->AdjustVolume(0.8f, 1.f);
+	}
+	DuckedMusicComponent.Reset();
+}
+
+void AQuitHUD::PlayFeedbackSound(USoundBase* Sound)
+{
+	// 처음 한 번 다 읽기 전에는 안 낸다. 접속하자마자 "들고 있던 아이템 · 원래 게이지"가 새로 생긴 것처럼 보여서 소리가 나지 않게
+	if (Sound && bSnapshotReady)
+	{
+		UGameplayStatics::PlaySound2D(this, Sound);
+	}
+}
+
+void AQuitHUD::PlayFailSound()
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if (Now - LastFailSoundTime < FailSoundGap)
+	{
+		return;
+	}
+	LastFailSoundTime = Now;
+	PlayFeedbackSound(FailSound);
 }
 
 void AQuitHUD::HandleResultLeaveClicked()
@@ -860,6 +1000,7 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 {
 	const AQTPlayerState* Holder = GameState->get_letter_holder();
 	TArray<FQuitRankingEntry> Ranking;
+	bool bMyStunned = false;
 
 	for (APlayerState* PlayerState : GameState->PlayerArray)
 	{
@@ -906,8 +1047,19 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 		// 스턴: 명찰과 같은 값(캐릭터 파트의 IsStunned). 순위 칸에 "스턴" 꼬리표
 		const AQUITCharacter* Character = Cast<AQUITCharacter>(PlayerState->GetPawn());
 		Entry.bIsStunned = Character && Character->IsStunned();
+		if (Entry.bIsMe)
+		{
+			bMyStunned = Entry.bIsStunned;
+		}
 		Ranking.Add(Entry);
 	}
+
+	// 내가 막 스턴에 걸렸으면 실패 소리 (부장한테 잡힘 · 몸통 박치기에 맞음). 걸려 있는 동안 계속 나지 않게 막 바뀐 순간만
+	if (bMyStunned && !bLastMyStunned)
+	{
+		PlayFailSound();
+	}
+	bLastMyStunned = bMyStunned;
 
 	// 순위: 바뀌었을 때만 다시 그린다.
 	if (!IsSameRanking(Ranking, LastRanking))
@@ -920,6 +1072,11 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 	const int32 MyAnger = MyPlayerState->get_anger_gauge();
 	if (MyAnger != LastMyAnger)
 	{
+		// 올랐으면 성공 소리. 게이지는 미션 보상으로만 올라서 = 미션 성공. (처음 읽은 값은 오른 게 아니라서 뺀다)
+		if (LastMyAnger != INDEX_NONE && MyAnger > LastMyAnger)
+		{
+			PlayFeedbackSound(AngerGainSound);
+		}
 		LastMyAnger = MyAnger;
 		HUDWidget->SetAnger(MyAnger);
 	}
@@ -993,7 +1150,19 @@ void AQuitHUD::RefreshLetter(const AQTGameState* GameState, const AQTPlayerState
 		{
 			AddGameLog(EQuitLogType::BodySlam, GetDisplayName(GameState, OldHolder), FText::FromString(TEXT("사직서를 놓침")));
 		}
+
+		// 내가 들고 있던 사직서를 잃었으면(빼앗김 · 놓침) 실패 소리.
+		// 경기 중일 때만: 내가 사직서를 들고 정문으로 나가 이긴 순간에도 들고 있는 사람이 바뀌어서, 그때 실패 소리가 나지 않게
+		if (OldHolder && OldHolder == MyPlayerState && Holder != MyPlayerState
+			&& GameState->get_match_phase() == EQTMatchPhase::Playing)
+		{
+			PlayFailSound();
+		}
 	}
+
+	// 스킬 칸: 사직서가 나와야 스킬을 쓸 수 있다. 캐릭터 코드(AreSkillsUnlocked)가 보는 값과 같은 is_letter_released()로 정한다.
+	// 위 bChanged에 bReleased가 들어 있어서, 사직서가 나온 순간 여기까지 와서 칸이 풀린다. (그 전에는 HUD 위젯이 잠긴 채로 시작)
+	HUDWidget->SetSkillsUnlocked(bReleased);
 
 	// 화면
 	if (!bReleased || State == EQTLetterState::Locked)
@@ -1170,11 +1339,14 @@ void AQuitHUD::RefreshMissionMarkers()
 			continue;
 		}
 
-		UQuitMissionMarkerComponent* Marker = FindOrAddMissionMarker(Mission);
+		UQuitMissionMarkerComponent* Marker = FindOrAddMarker(Mission, MissionMarkerWidgetClass, MissionMarkerShowDistance, MissionMarkerHideDistance);
 		if (!Marker)
 		{
 			continue;
 		}
+
+		// 자리는 매번 다시 잰다. 미션에 붙은 소품이 숨거나 나타나도 맞는 높이에 오게
+		Marker->SetWorldLocation(GetMarkerLocation(Mission, MissionMarkerGap, MissionMarkerFallbackHeight));
 
 		// 포스트잇에 나오는 미션만: 이름이 있고, 숨긴 번호가 아니고, 내가 있는 층 (층을 모르는 맵이면 층은 안 본다)
 		const bool bListed = !Mission->missionName.IsEmpty()
@@ -1191,45 +1363,89 @@ void AQuitHUD::RefreshMissionMarkers()
 	}
 }
 
-UQuitMissionMarkerComponent* AQuitHUD::FindOrAddMissionMarker(AMissionActor* Mission) const
+void AQuitHUD::RefreshItemMarkers()
+{
+	// BP_QuitHUD에 아이템 화살표 위젯을 안 넣었으면 아이템 화살표는 쓰지 않는다.
+	UWorld* World = GetWorld();
+	if (!World || !HUDWidget || !ItemMarkerWidgetClass)
+	{
+		return;
+	}
+
+	// 로비 · 결과 화면이 떠 있는 동안은 전부 숨긴다. (미션 화살표와 같은 이유)
+	const bool bHideAll = HUDWidget->IsLobbyShown() || HUDWidget->IsResultShown();
+
+	// 맵에 놓인 아이템을 매번 다시 돈다. 아이템은 주우면 액터가 없어지고 다시 나올 때 새 액터가 생겨서,
+	// "추가되는 순간"을 따로 잡지 않아도 다음 0.1초에 새 아이템에도 화살표가 붙는다. 주운 아이템의 화살표는 액터와 같이 없어진다.
+	for (TActorIterator<AItemPickup> It(World); It; ++It)
+	{
+		AItemPickup* Item = *It;
+		if (!IsValid(Item))
+		{
+			continue;
+		}
+
+		// 아이템 데이터가 아직 안 왔으면(다시 나온 아이템은 데이터가 조금 늦게 복제됨) 다음에 본다.
+		// 사직서(특수 아이템)는 빼고 화살표도 붙이지 않는다. 위치는 사직서 알림 · 로그가 따로 알려 주고, 서로 뺏는 물건이라 화살표까지 띄우면 너무 쉬워진다.
+		const UItemDefinition* Definition = Item->GetItemDefinition();
+		if (!Definition || Definition->GetCategory() == EItemCategory::Special)
+		{
+			continue;
+		}
+
+		UQuitMissionMarkerComponent* Marker = FindOrAddMarker(Item, ItemMarkerWidgetClass, ItemMarkerShowDistance, ItemMarkerHideDistance);
+		if (!Marker)
+		{
+			continue;
+		}
+
+		// 자리는 매번 다시 잰다. 아이템 메시는 게임 중에 불러와서(처음엔 안 보임) 불러온 뒤에 메시 위로 옮겨 가야 한다.
+		Marker->SetWorldLocation(GetMarkerLocation(Item, ItemMarkerGap, ItemMarkerFallbackHeight));
+
+		// 띄울 아이템: 맵에 보이고(숨긴 액터는 아직 못 줍는 것), 내가 있는 층 (층을 모르는 맵이면 층은 안 본다)
+		const bool bVisible = !Item->IsHidden();
+		const bool bOnMyFloor = (LastMyFloor == INDEX_NONE || GetFloorAt(Item->GetActorLocation()) == LastMyFloor);
+
+		// 바라봐서 외곽선이 켜진 아이템은 외곽선이 대신 알려 주니까 화살표를 숨긴다. (화살표가 물건을 가리지 않게)
+		const bool bAimed = OutlinedPickup.Get() == Item;
+
+		Marker->SetMarkerWanted(!bHideAll && bVisible && bOnMyFloor && !bAimed);
+	}
+}
+
+UQuitMissionMarkerComponent* AQuitHUD::FindOrAddMarker(AActor* Target, TSubclassOf<UQuitMissionMarkerWidget> WidgetClass, float ShowDistance, float HideDistance) const
 {
 	// 지난번에 붙였으면 그걸 쓴다.
-	if (UQuitMissionMarkerComponent* Existing = Mission->FindComponentByClass<UQuitMissionMarkerComponent>())
+	if (UQuitMissionMarkerComponent* Existing = Target->FindComponentByClass<UQuitMissionMarkerComponent>())
 	{
 		return Existing;
 	}
 
-	USceneComponent* Root = Mission->GetRootComponent();
-	if (!Root || !MissionMarkerWidgetClass)
+	USceneComponent* Root = Target->GetRootComponent();
+	if (!Root || !WidgetClass)
 	{
 		return nullptr;
 	}
 
-	// 붙이기 전에 자리를 잰다. (붙인 뒤에 재면 화살표 컴포넌트도 메시 종류라서 섞일 수 있다)
-	const FVector MarkerLocation = GetMissionMarkerLocation(Mission);
-
-	// 명찰과 같은 방법: 이 컴퓨터 화면에만 쓰는 컴포넌트라 복제하지 않고, 미션 BP(미션 파트)도 안 고친다.
-	// 화면 공간 · 크기 · 기준점(아래 가운데)은 화살표 컴포넌트 생성자가 정해 둔다. 여기서는 위젯 · 거리 · 위치만 넣는다.
-	UQuitMissionMarkerComponent* Marker = NewObject<UQuitMissionMarkerComponent>(Mission);
-	Marker->SetWidgetClass(MissionMarkerWidgetClass);
-	Marker->SetFadeDistances(MissionMarkerShowDistance, MissionMarkerHideDistance);
+	// 명찰과 같은 방법: 이 컴퓨터 화면에만 쓰는 컴포넌트라 복제하지 않고, 미션 · 아이템 BP(다른 파트)도 안 고친다.
+	// 화면 공간 · 크기 · 기준점(아래 가운데)은 화살표 컴포넌트 생성자가 정해 둔다. 여기서는 위젯 · 거리만 넣고, 자리는 부르는 쪽이 매번 넣는다.
+	UQuitMissionMarkerComponent* Marker = NewObject<UQuitMissionMarkerComponent>(Target);
+	Marker->SetWidgetClass(WidgetClass);
+	Marker->SetFadeDistances(ShowDistance, HideDistance);
 	Marker->SetupAttachment(Root);
 
 	// 게임 중에 만든 컴포넌트는 등록해야 동작한다. 등록하면 바로 시작(BeginPlay)하면서 화살표 위젯을 만든다.
 	Marker->RegisterComponent();
-
-	// 월드 위치로 넣으면 미션 액터 기준 상대 위치로 바꿔서 저장된다. (액터가 돌아가 있거나 크기가 달라도 맞는 자리)
-	Marker->SetWorldLocation(MarkerLocation);
 	return Marker;
 }
 
-FVector AQuitHUD::GetMissionMarkerLocation(AMissionActor* Mission) const
+FVector AQuitHUD::GetMarkerLocation(AActor* Target, float Gap, float FallbackHeight) const
 {
-	// 미션 액터 + 붙어 있는 액터(소품)의 메시. 외곽선이 그려지는 메시와 같은 범위다. (SetOutline 참고)
+	// Target + 붙어 있는 액터(소품)의 메시. 외곽선이 그려지는 메시와 같은 범위다. (SetOutline 참고)
 	// 미션 범위(구)는 메시가 아니라서 안 들어간다. 위젯 컴포넌트(명찰 · 화살표)는 메시 종류라서 빼고 잰다.
 	TArray<AActor*> Actors;
-	Mission->GetAttachedActors(Actors, true, true);
-	Actors.Add(Mission);
+	Target->GetAttachedActors(Actors, true, true);
+	Actors.Add(Target);
 
 	FBox Box(ForceInit);
 	for (AActor* Each : Actors)
@@ -1250,24 +1466,29 @@ FVector AQuitHUD::GetMissionMarkerLocation(AMissionActor* Mission) const
 		}
 	}
 
-	// 보이는 메시가 없으면(범위만 있는 미션) 액터 위치에서 정해 둔 높이만큼 위
+	// 보이는 메시가 없으면(범위만 있는 미션, 메시를 아직 불러오는 아이템) 액터 위치에서 정해 둔 높이만큼 위
 	if (!Box.IsValid)
 	{
-		return Mission->GetActorLocation() + FVector(0.f, 0.f, MissionMarkerFallbackHeight);
+		return Target->GetActorLocation() + FVector(0.f, 0.f, FallbackHeight);
 	}
 
 	// 상자 위쪽 가운데에서 조금 더 위. 화살표 끝이 여기에 온다.
 	const FVector Center = Box.GetCenter();
-	return FVector(Center.X, Center.Y, Box.Max.Z + MissionMarkerGap);
+	return FVector(Center.X, Center.Y, Box.Max.Z + Gap);
 }
 
 void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)
 {
 	// 아이템 칸은 서버가 바꾸고 클라이언트로 복제된다. (줍기 · Q 사용 · G 버리기)
 	// 바뀌었다는 이벤트가 따로 없어서 다른 값들처럼 0.1초마다 읽고, 바뀐 칸만 다시 채운다.
+	// 빈 칸이 채워졌거나 다른 아이템으로 바뀌었으면 = 주웠음. 다 쓰거나 버려서 빈 칸이 되면 소리를 안 낸다.
+	// 두 칸이 한 번에 바뀌어도 소리는 한 번만
+	bool bPickedUp = false;
+
 	const UItemDefinition* GeneralItem = MyPlayerState->get_general_item();
 	if (GeneralItem != LastGeneralItem.Get())
 	{
+		bPickedUp |= (GeneralItem != nullptr);
 		LastGeneralItem = GeneralItem;
 		FillInventorySlot(0, GeneralItem, false);
 	}
@@ -1275,8 +1496,14 @@ void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)
 	const UItemDefinition* MissionItem = MyPlayerState->get_mission_item();
 	if (MissionItem != LastMissionItem.Get())
 	{
+		bPickedUp |= (MissionItem != nullptr);
 		LastMissionItem = MissionItem;
 		FillInventorySlot(1, MissionItem, true);
+	}
+
+	if (bPickedUp)
+	{
+		PlayFeedbackSound(ItemPickupSound);
 	}
 }
 
