@@ -328,6 +328,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
 	FOnQuitLobbyButtonClicked OnLobbyLeaveClicked;
 
+	/** 로비 채팅 칸에서 Enter로 보내면 방송된다. 서버로 보내는 건 받는 쪽(HUD 매니저)이 한다. */
+	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
+	FOnQuitLobbyChatSubmitted OnLobbyChatSubmitted;
+
 	/** 로비 화면을 띄우거나, 이미 떠 있으면 내용만 바꾼다. (경기 시작 전 대기 시간)
 	 *  처음 띄울 때 화면 전체를 덮고, 커서가 보이고, 키보드 · 마우스는 로비만 받는다. → 캐릭터가 못 움직인다.
 	 *  테스트할 때는 Info 핀에 Make Preview Lobby(시안의 4명)를 연결하면 된다. */
@@ -349,6 +353,16 @@ public:
 	/** 로비 소식을 모두 지운다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ClearLobbyNotices();
+
+	/** 로비 채팅 한 줄을 붙인다. 이름은 자리 색. bIsMe = 내가 보낸 글 (소리 없이 맨 아래로) (보통은 HUD 매니저가 저절로 부른다) */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void AddLobbyChat(const FText& PlayerName, const FText& Message, FLinearColor NameColor, bool bIsMe);
+
+	/** 로비 채팅 칸을 켜고 끈다. (내 채팅 연결이 오면 HUD 매니저가 켠다) */
+	void SetLobbyChatEnabled(bool bEnabled);
+
+	/** 로비 채팅 칸을 보이거나 숨긴다. (HUD 매니저의 bEnableLobbyChat) */
+	void SetLobbyChatShown(bool bShown);
 
 	/** Esc 메뉴에서 방 나가기를 확인하면 방송된다. 메인 메뉴로 가는 건 받는 쪽(HUD 매니저)이 한다. */
 	UPROPERTY(BlueprintAssignable, Category = "Quit|UI")
@@ -533,6 +547,10 @@ private:
 	/** 로비에서 "나가기"를 눌렀을 때: 그대로 OnLobbyLeaveClicked로 알린다. */
 	UFUNCTION()
 	void HandleLobbyLeaveClicked();
+
+	/** 로비 채팅 칸에서 Enter로 보냈을 때: 그대로 OnLobbyChatSubmitted로 알린다. */
+	UFUNCTION()
+	void HandleLobbyChatSubmitted(const FString& Message);
 
 	/** Esc 메뉴에서 계속하기 · Esc를 눌렀을 때: 메뉴를 닫는다. */
 	UFUNCTION()

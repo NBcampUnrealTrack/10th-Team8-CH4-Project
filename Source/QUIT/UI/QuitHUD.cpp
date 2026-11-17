@@ -32,6 +32,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"        // 배경음을 줄이고 키우려고 (FadeIn · FadeOut)
 #include "UI/QuitMissionSoundComponent.h"     // 미션 소리 컴포넌트를 HUD에 붙이려고
+#include "UI/QuitChatComponent.h"             // 로비 채팅: PlayerState마다 채팅 컴포넌트를 붙이고, 내 것으로 보내려고
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Components/InputComponent.h"        // 순위 칸 키(Tab)를 HUD가 직접 받으려고
@@ -142,9 +143,13 @@ void AQuitHUD::BeginPlay()
 	// 결과 화면의 "나가기"를 누르면 메인 메뉴로 돌아가게 연결한다.
 	HUDWidget->OnResultLeaveClicked.AddDynamic(this, &AQuitHUD::HandleResultLeaveClicked);
 
-	// 로비의 준비 · 나가기 버튼을 연결한다.
+	// 로비의 준비 · 나가기 버튼, 채팅 칸(Enter)을 연결한다.
 	HUDWidget->OnLobbyReadyClicked.AddDynamic(this, &AQuitHUD::HandleLobbyReadyClicked);
 	HUDWidget->OnLobbyLeaveClicked.AddDynamic(this, &AQuitHUD::HandleLobbyLeaveClicked);
+	HUDWidget->OnLobbyChatSubmitted.AddDynamic(this, &AQuitHUD::HandleLobbyChatSubmitted);
+
+	// 로비 채팅을 끈 동안(bEnableLobbyChat)은 채팅 칸을 숨긴다. 모든 컴퓨터가 같은 BP_QuitHUD 값을 읽어서 모두 같게 숨는다.
+	HUDWidget->SetLobbyChatShown(bEnableLobbyChat);
 
 	// Esc 메뉴의 방 나가기를 연결한다. 메뉴가 떠 있을 때 두 번째 키(End)로도 닫히게 키를 알려 준다.
 	HUDWidget->OnMenuLeaveClicked.AddDynamic(this, &AQuitHUD::HandleMenuLeaveClicked);
@@ -300,6 +305,15 @@ void AQuitHUD::RefreshFromGame()
 	if (!GameState)
 	{
 		return;
+	}
+
+	// 로비 채팅: 서버(방장 · 혼자 테스트)에서 모든 PlayerState에 채팅 컴포넌트를 붙인다. 붙이면 손님 컴퓨터에도 복제된다.
+	// PlayerState 코드(성은님 파트)를 안 고치려고 HUD가 붙인다. 이미 붙은 사람은 건너뛴다.
+	// 로비(RefreshMatch → RefreshLobby)보다 먼저 해서, 방장은 로비가 뜨자마자 채팅 칸이 켜진다.
+	// 채팅을 끈 동안(bEnableLobbyChat)은 붙이지 않는다. → 채팅 쪽 네트워크는 아예 안 돈다.
+	if (bEnableLobbyChat && GetNetMode() != NM_Client)
+	{
+		UQuitChatComponent::EnsureForPlayers(GameState, ChatMaxLength, ChatMinInterval);
 	}
 
 	// 순서가 중요하다.
@@ -727,6 +741,14 @@ FText AQuitHUD::MakeRoomName(const AQTGameState* GameState) const
 	{
 		return FText::GetEmpty();
 	}
+
+	// 손님(클라이언트) 컴퓨터에서 방장이 "나"로 나오면 아직 방장 정보가 안 온 것이다. (손님은 방장일 수 없다)
+	// 접속 직후 잠깐 명단에 나만 있어서 "내 이름의 방 1 / 4"로 보이던 것을 막는다. → 못 찾은 것과 같게 빈 글자
+	const APlayerController* PC = GetOwningPlayerController();
+	if (GetNetMode() == NM_Client && PC && Host == PC->GetPlayerState<APlayerState>())
+	{
+		return FText::GetEmpty();
+	}
 	return FText::Format(RoomNameFormat, GetDisplayName(GameState, Host));
 }
 
@@ -744,6 +766,13 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 	FQuitLobbyInfo Info;
 	Info.RoomName = MakeRoomName(GameState);
 	Info.MaxPlayers = LobbyMaxPlayers;
+
+	// 손님은 접속 직후 방장 정보가 오기 전까지(방 이름이 빔) 로비를 그리지 않고 기다린다. (보통 1초 안)
+	// 이때 그리면 방 이름 · 인원이 "내 이름의 방 1 / 4"로 틀리게 나오고, 환영 소식도 틀린 방 이름으로 남는다.
+	if (Info.RoomName.IsEmpty() && GetNetMode() == NM_Client)
+	{
+		return;
+	}
 
 	TArray<int32> PlayerIds;   // Info.Players와 같은 순서. 로비 소식에서 사람을 구별하는 데 쓴다.
 	for (const APlayerState* PlayerState : GameState->PlayerArray)
@@ -840,6 +869,15 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 		LastLobbyInfo = Info;
 		HUDWidget->ShowLobby(Info);
 	}
+
+	// 채팅 칸: 내 채팅 컴포넌트가 와 있어야 보낼 수 있다. (방장은 바로, 손님은 접속하고 잠깐 뒤에 복제돼 온다)
+	// 오기 전에는 꺼 두고, 오면 켠다. 바뀔 때만 위젯에 알린다.
+	const bool bChatReady = bEnableLobbyChat && UQuitChatComponent::FindLocal(PC) != nullptr;
+	if (bChatReady != bLobbyChatReady)
+	{
+		bLobbyChatReady = bChatReady;
+		HUDWidget->SetLobbyChatEnabled(bChatReady);
+	}
 }
 
 void AQuitHUD::ResetLobby()
@@ -847,10 +885,12 @@ void AQuitHUD::ResetLobby()
 	LastLobbyInfo = FQuitLobbyInfo();
 	LobbyMembers.Reset();
 	bLobbyOpened = false;
+	bLobbyChatReady = false;
 
 	if (HUDWidget)
 	{
 		HUDWidget->ClearLobbyNotices();
+		HUDWidget->SetLobbyChatEnabled(false);
 	}
 }
 
@@ -913,6 +953,39 @@ void AQuitHUD::HandleLobbyLeaveClicked()
 	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
 	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
+}
+
+void AQuitHUD::HandleLobbyChatSubmitted(const FString& Message)
+{
+	// 화면에 바로 붙이지 않고 서버로만 보낸다. 서버가 모두에게(나 포함) 돌려보내면 그때 AddLobbyChat이 붙인다.
+	// → 모두의 화면에 같은 순서로 보이고, 서버가 버린 글(도배)은 내 화면에도 안 나온다.
+	// 채팅 컴포넌트가 아직 안 왔으면 보낼 길이 없다. (그동안은 채팅 칸이 꺼져 있다)
+	if (!bEnableLobbyChat)
+	{
+		return;
+	}
+	if (UQuitChatComponent* Chat = UQuitChatComponent::FindLocal(GetOwningPlayerController()))
+	{
+		Chat->SendChat(Message.Left(ChatMaxLength));
+	}
+}
+
+void AQuitHUD::AddLobbyChat(const APlayerState* Sender, const FString& Message)
+{
+	// 로비가 떠 있을 때만. (경기가 시작된 뒤에 늦게 온 채팅은 버린다)
+	if (!HUDWidget || !HUDWidget->IsLobbyShown() || !Sender || Message.IsEmpty())
+	{
+		return;
+	}
+
+	// 이름 · 자리 색은 로비 카드 · 순위 · 명찰과 같은 규칙. 내가 보낸 글이면 bIsMe (소리 없이 맨 아래로)
+	const UWorld* World = GetWorld();
+	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+	const APlayerController* PC = GetOwningPlayerController();
+	const bool bIsMe = PC && PC->GetPlayerState<APlayerState>() == Sender;
+
+	HUDWidget->AddLobbyChat(GetDisplayName(GameState, Sender), FText::FromString(Message),
+		GetSeatColor(GetSeatNumber(GameState, Sender)), bIsMe);
 }
 
 void AQuitHUD::HandleRankingPressed()
