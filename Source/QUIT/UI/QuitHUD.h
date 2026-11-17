@@ -124,6 +124,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	UQuitHUDWidget* GetHUDWidget() const { return HUDWidget; }
 
+	/** 로비 채팅 한 줄을 로비 소식 칸에 붙인다. Sender = 보낸 사람. 이름 · 자리 색은 로비 카드와 같은 규칙
+	 *  서버가 모두에게 돌려보낸 채팅을 채팅 컴포넌트(UQuitChatComponent)가 넘긴다. 로비가 떠 있을 때만 붙인다. */
+	void AddLobbyChat(const APlayerState* Sender, const FString& Message);
+
 	/** 배경음을 Seconds초 동안 Volume(0 ~ 1)으로 줄였다가 되돌린다. 곡은 멈추지 않는다.
 	 *  (미션 소리 중 사내 방송 · 비상벨처럼 맵 전체에 나는 소리가 잘 들리게. 그 사이 또 불리면 마지막 소리 기준으로 되돌린다) */
 	void DuckMusic(float Seconds, float Volume);
@@ -369,6 +373,19 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
 	FText LobbyUnreadyFormat = FText::FromString(TEXT("{0} 님이 준비를 취소했어요"));
 
+	/** 로비 채팅을 쓸지. 끄면 채팅 컴포넌트를 붙이지 않고, 로비의 채팅 칸(ChatInput)도 숨긴다.
+	 *  기본은 꺼 둠: 여러 명 테스트(PIE · 패키징)를 마치면 BP_QuitHUD에서 켠다. 켜고 끄는 건 이 칸 하나면 된다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby")
+	bool bEnableLobbyChat = false;
+
+	/** 로비 채팅 글자 수 제한. 더 긴 글은 서버가 자른다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby", meta = (ClampMin = "1"))
+	int32 ChatMaxLength = 50;
+
+	/** 한 사람이 채팅을 다시 보낼 수 있을 때까지(초). 이보다 빨리 보낸 글은 서버가 버린다. (도배 막기) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Lobby", meta = (ClampMin = "0"))
+	float ChatMinInterval = 0.3f;
+
 private:
 	/** 게임 값을 읽어서 바뀐 것만 HUD에 넣는다. RefreshInterval마다 불린다. */
 	void RefreshFromGame();
@@ -410,6 +427,10 @@ private:
 	/** 로비에서 "나가기"를 눌렀을 때: 진짜 로비(경기 시작 전)면 메인 메뉴 맵으로 간다. */
 	UFUNCTION()
 	void HandleLobbyLeaveClicked();
+
+	/** 로비 채팅 칸에서 Enter: 내 채팅 컴포넌트로 서버에 보낸다. 화면에는 서버가 모두에게 돌려보낼 때 붙는다. (AddLobbyChat) */
+	UFUNCTION()
+	void HandleLobbyChatSubmitted(const FString& Message);
 
 	/** 순위 칸 키(Tab)를 눌렀을 때: 순위 칸을 켜고 끈다. (bRankingHoldToShow면 보이기만) */
 	void HandleRankingPressed();
@@ -642,4 +663,7 @@ private:
 
 	/** 로비를 한 번이라도 열었는지. 열 때 이미 방에 있던 사람(나 포함)은 "들어왔어요"를 띄우지 않는다. */
 	bool bLobbyOpened = false;
+
+	/** 로비 채팅 칸을 켜 두었는지 (= 내 채팅 컴포넌트가 와 있는지). 바뀔 때만 위젯에 알린다. */
+	bool bLobbyChatReady = false;
 };

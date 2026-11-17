@@ -78,11 +78,12 @@ void UQuitHUDWidget::NativeOnInitialized()
 		ResultWidget->OnLobbyClicked.AddDynamic(this, &UQuitHUDWidget::HandleResultLobbyClicked);
 	}
 
-	// 로비의 준비 · 나가기 버튼이 눌리면 HandleLobby…Clicked가 불리게 연결한다.
+	// 로비의 준비 · 나가기 버튼이 눌리면 HandleLobby…Clicked, 채팅 칸에서 Enter를 치면 HandleLobbyChatSubmitted가 불리게 연결한다.
 	if (LobbyWidget)
 	{
 		LobbyWidget->OnReadyClicked.AddDynamic(this, &UQuitHUDWidget::HandleLobbyReadyClicked);
 		LobbyWidget->OnLeaveClicked.AddDynamic(this, &UQuitHUDWidget::HandleLobbyLeaveClicked);
+		LobbyWidget->OnChatSubmitted.AddDynamic(this, &UQuitHUDWidget::HandleLobbyChatSubmitted);
 	}
 
 	// Esc 메뉴의 계속하기 · Esc, 방 나가기 확인이 오면 HandleMenu…가 불리게 연결한다.
@@ -767,6 +768,30 @@ void UQuitHUDWidget::ClearLobbyNotices()
 	}
 }
 
+void UQuitHUDWidget::AddLobbyChat(const FText& PlayerName, const FText& Message, FLinearColor NameColor, bool bIsMe)
+{
+	if (LobbyWidget)
+	{
+		LobbyWidget->AddChat(PlayerName, Message, NameColor, bIsMe);
+	}
+}
+
+void UQuitHUDWidget::SetLobbyChatEnabled(bool bEnabled)
+{
+	if (LobbyWidget)
+	{
+		LobbyWidget->SetChatEnabled(bEnabled);
+	}
+}
+
+void UQuitHUDWidget::SetLobbyChatShown(bool bShown)
+{
+	if (LobbyWidget)
+	{
+		LobbyWidget->SetChatShown(bShown);
+	}
+}
+
 void UQuitHUDWidget::HandleElevatorFloorSelected(int32 FloorIndex)
 {
 	// 고르면 창은 닫고(커서도 숨김)
@@ -846,6 +871,11 @@ void UQuitHUDWidget::HandleLobbyReadyClicked()
 void UQuitHUDWidget::HandleLobbyLeaveClicked()
 {
 	OnLobbyLeaveClicked.Broadcast();
+}
+
+void UQuitHUDWidget::HandleLobbyChatSubmitted(const FString& Message)
+{
+	OnLobbyChatSubmitted.Broadcast(Message);
 }
 
 bool UQuitHUDWidget::OpenMenu()
