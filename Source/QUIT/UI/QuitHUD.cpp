@@ -1,5 +1,9 @@
-#include "UI/QuitHUD.h"
+﻿#include "UI/QuitHUD.h"
 #include "UI/QuitHUDWidget.h"
+
+#include "FrameWork/QTGameInstance.h"
+#include "Blueprint/UserWidget.h"
+
 #include "UI/QuitResultWidget.h"          // 결과 화면에 넘길 FQuitResultInfo · FQuitResultEntry를 쓰려고
 #include "UI/QuitNicknameSubsystem.h"      // 메인 메뉴에서 정한 닉네임을 꺼내려고
 #include "Engine/GameInstance.h"
@@ -364,6 +368,20 @@ void AQuitHUD::RefreshMatch(const AQTGameState* GameState)
 		ResetLobby();
 	}
 
+	// 로비가 닫힌 뒤에 띄운다. 경기 중 입장해 처음부터 Playing을 읽어도 표시된다.
+	if (Phase == EQTMatchPhase::Playing)
+	{
+		TryShowTutorial(GameState);
+	}
+
+	// 결과 화면이 열릴 때 튜토리얼이 남아 있으면 먼저 화면에서 내린다.
+	if (Phase == EQTMatchPhase::Ended && IsValid(TutorialWidget))
+	{
+		TutorialWidget->RemoveFromParent();
+		TutorialWidget = nullptr;
+	}
+
+
 	// 끝났으면 한 번만. 결과는 상태보다 늦게 복제될 수 있어서, 끝난 이유가 올 때까지 기다린다.
 	if (Phase == EQTMatchPhase::Ended && !bEndLogged)
 	{
@@ -393,6 +411,41 @@ void AQuitHUD::RefreshMatch(const AQTGameState* GameState)
 
 	LastPhase = Phase;
 }
+
+void AQuitHUD::TryShowTutorial(const AQTGameState* GameState)
+{
+	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Playing || !HUDWidget || HUDWidget->IsLobbyShown() || !TutorialWidgetClass)
+	{
+		return;
+	}
+
+	APlayerController* PC = GetOwningPlayerController();
+	UQTGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance<UQTGameInstance>() : nullptr;
+
+	if (!IsValid(PC) || !PC->IsLocalController() || !IsValid(GameInstance) || GameInstance->has_shown_tutorial_this_run())
+	{
+		return;
+	}
+
+	UUserWidget* NewTutorial = CreateWidget<UUserWidget>(PC, TutorialWidgetClass);
+	if (!IsValid(NewTutorial))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("AQuitHUD: WBP_Tutorial 생성 실패."));
+		return;
+	}
+
+	TutorialWidget = NewTutorial;
+	TutorialWidget->AddToViewport(100);
+
+	// 실제로 화면에 붙인 뒤 기록한다. 이번 실행의 다음 매치·재접속에서는 다시 뜨지 않는다.
+	GameInstance->mark_tutorial_shown_this_run();
+
+	// 플레이어 조작만 UI로 돌린다. 매치 시간·서버 타이머는 일시정지하지 않는다.
+	SetUIOnlyInputMode(TutorialWidget);
+
+	UE_LOG(LogTemp, Log, TEXT("!! 이번 실행의 첫 매치: 튜토리얼 팝업 표시"));
+}
+
 
 void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResult& Result)
 {
