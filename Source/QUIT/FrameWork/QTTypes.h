@@ -78,9 +78,26 @@ struct QUIT_API FQTPlayerResult
 	UPROPERTY(BlueprintReadOnly, Category="QT|Result")
 	double quit_ready_time = -1.0;
 
-	/** 실제 퇴사 성공 여부. 기초2에서 퇴사 종료 경로를 구현한다 **/
+	/** 실제 퇴사 성공 여부. **/
 	UPROPERTY(BlueprintReadOnly, Category="QT|Result")
 	bool quit_success = false;
+
+	/** 완료한 미션 횟수. 반복 완료도 각각 센다 **/
+	UPROPERTY(BlueprintReadOnly, Category = "QT|Result")
+	int32 missions_completed = 0;
+
+	/** 몸통박치기 유효 시도 횟수 **/
+	UPROPERTY(BlueprintReadOnly, Category = "QT|Result")
+	int32 body_slam_attempts = 0;
+
+	/** 몸통박치기로 한 명 이상 맞힌 시도 횟수 **/
+	UPROPERTY(BlueprintReadOnly, Category = "QT|Result")
+	int32 body_slam_hits = 0;
+
+	/** 부장에게 실제로 적용받은 스턴 횟수 **/
+	UPROPERTY(BlueprintReadOnly, Category = "QT|Result")
+	int32 boss_stuns_received = 0;
+
 };
 
 /**  매치 최종 결과 **/
