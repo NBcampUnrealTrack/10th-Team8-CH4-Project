@@ -34,6 +34,7 @@ class APostProcessVolume;
 class UWorld;
 class USoundBase;
 class UAudioComponent;
+class UQuitMissionSoundComponent;
 
 /** 로비 소식용으로 HUD가 기억해 두는 참가자 한 명 (지난번에 본 이름 · 준비 상태 · 들어온 시각). 블루프린트에는 안 보인다. */
 struct FQuitLobbyMember
@@ -88,6 +89,8 @@ struct FQuitLobbyMember
   - 소리: 로비(대기 시간) · 경기 중 배경음을 경기 단계에 맞춰 바꿔 틀고(앞 곡은 줄어들고 새 곡은 커짐), 결과 화면이 뜨면 결과 음악을 한 번 튼다.
 	내 인벤토리에 아이템이 들어올 때 · 내 분노 게이지가 오를 때(미션 성공) · 내가 스턴에 걸리거나 들고 있던 사직서를 잃을 때 효과음을 낸다.
 	모두 내 화면에서만 나는 2D 소리다. 배경음 에셋은 Sound Class를 SC_BGM으로 해 둬서 설정 창 배경음 슬라이더를, 효과음은 효과음 슬라이더를 따른다.
+	경기 중에는 사무실 소음(앰비언스)을 작게 깔아 둔다.
+	미션 소리(하는 동안 · 연타 · 끝냄 · 다시 열림)는 HUD에 붙은 미션 소리 컴포넌트(QuitMissionSoundComponent)가 낸다. 미션 물건 위치에서 나는 3D 소리.
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -120,6 +123,10 @@ public:
 	/** 지금 화면에 떠 있는 게임 HUD 위젯. 아직 안 만들어졌으면 nullptr */
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	UQuitHUDWidget* GetHUDWidget() const { return HUDWidget; }
+
+	/** 배경음을 Seconds초 동안 Volume(0 ~ 1)으로 줄였다가 되돌린다. 곡은 멈추지 않는다.
+	 *  (미션 소리 중 사내 방송 · 비상벨처럼 맵 전체에 나는 소리가 잘 들리게. 그 사이 또 불리면 마지막 소리 기준으로 되돌린다) */
+	void DuckMusic(float Seconds, float Volume);
 
 protected:
 	virtual void BeginPlay() override;
@@ -281,6 +288,16 @@ protected:
 	/** 나한테 안 좋은 일이 생겼을 때: 스턴에 걸림(부장한테 잡힘 · 몸통 박치기에 맞음) · 들고 있던 사직서를 잃음 */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
 	TObjectPtr<USoundBase> FailSound;
+
+	/** 경기 중에 작게 깔아 두는 사무실 소음(앰비언스). 비우면 안 튼다.
+	 *  배경음처럼 경기가 시작되면 커지며 시작하고 끝나면 줄어들며 꺼진다. 반복은 에셋의 Looping, 볼륨은 효과음 슬라이더를 따른다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> MatchAmbience;
+
+	/** 미션 소리. BP_QuitHUD의 컴포넌트 목록에서 MissionSound를 골라 미션별(M001 ~ M023) 소리를 넣는다.
+	 *  HUD가 너무 커져서 미션 소리는 따로 뺐다. (미션 값을 보고 미션 물건 위치에서 소리를 내는 일만 함) */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<UQuitMissionSoundComponent> MissionSound;
 
 	/** 포스트잇 "오늘의 할 일"에 넣지 않을 미션 번호. 기본은 비어 있다.
 	 *  (엘리베이터 · 곳곳 미션도 그 미션이 놓인 층 포스트잇에 나온다. 한 층에 같은 번호가 여러 개면 한 줄로 합친다) */
@@ -461,6 +478,12 @@ private:
 	/** 배경음을 Music으로 바꾼다. 앞 곡은 줄어들며 멈추고 새 곡은 커지며 시작한다. 같은 곡이면 그대로 두고, nullptr이면 끄기만 한다. */
 	void PlayMusic(USoundBase* Music);
 
+	/** 사무실 소음을 켜고 끈다. bWant면 없을 때만 커지며 시작, 아니면 줄어들며 끈다. (0.1초마다 불려도 같은 상태면 아무것도 안 함) */
+	void RefreshAmbience(bool bWant);
+
+	/** DuckMusic으로 줄인 배경음을 원래 크기로 되돌린다. 그 사이 곡이 바뀌었으면(새 곡은 원래 크기) 그대로 둔다. */
+	void RestoreMusicVolume();
+
 	/** 효과음을 내 화면에서 한 번 낸다. 처음 한 번 다 읽기 전(bSnapshotReady 전)에는 안 낸다. (들어오자마자 소리가 나지 않게) */
 	void PlayFeedbackSound(USoundBase* Sound);
 
@@ -549,6 +572,16 @@ private:
 	/** 지금 틀고 있는 배경음 에셋. 0.1초마다 같은 곡을 다시 틀지 않으려고 기억해 둔다. */
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> CurrentMusic;
+
+	/** 지금 틀고 있는 사무실 소음 (2D 소리 컴포넌트). 끌 때 줄어들며 멈춘 뒤 저절로 지워진다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> AmbienceComponent;
+
+	/** 줄인 배경음을 되돌리는 타이머 */
+	FTimerHandle MusicDuckTimer;
+
+	/** DuckMusic으로 줄인 배경음 컴포넌트. 되돌릴 때 같은 곡인지 확인하려고 기억한다. */
+	TWeakObjectPtr<UAudioComponent> DuckedMusicComponent;
 
 	/** 지난번 사원증 이름 · 자리 번호 */
 	FText LastIdCardName;

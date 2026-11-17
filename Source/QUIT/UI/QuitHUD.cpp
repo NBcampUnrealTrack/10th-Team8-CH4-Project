@@ -31,6 +31,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Components/AudioComponent.h"        // 배경음을 줄이고 키우려고 (FadeIn · FadeOut)
+#include "UI/QuitMissionSoundComponent.h"     // 미션 소리 컴포넌트를 HUD에 붙이려고
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Components/InputComponent.h"        // 순위 칸 키(Tab)를 HUD가 직접 받으려고
@@ -104,6 +105,9 @@ AQuitHUD::AQuitHUD()
 
 	// 포스트잇에 안 넣는 미션 번호(TodoHiddenMissionNumbers)는 기본으로 없다.
 	// 엘리베이터 · 곳곳 미션도 그 미션이 놓인 층 포스트잇에 나온다. (한 층에 같은 번호가 여러 개면 한 줄로 합침)
+
+	// 미션 소리 컴포넌트. 여기서 만들어 두면 BP_QuitHUD 컴포넌트 목록에 저절로 나온다. (미션별 소리는 BP에서 넣음)
+	MissionSound = CreateDefaultSubobject<UQuitMissionSoundComponent>(TEXT("MissionSound"));
 }
 
 void AQuitHUD::BeginPlay()
@@ -550,6 +554,9 @@ void AQuitHUD::RefreshMusic(EQTMatchPhase Phase)
 		PlayMusic(nullptr);
 		break;
 	}
+
+	// 사무실 소음은 경기 중에만 깔아 둔다. (로비 · 결과 화면에서는 줄이며 끔)
+	RefreshAmbience(Phase == EQTMatchPhase::Playing);
 }
 
 void AQuitHUD::PlayMusic(USoundBase* Music)
@@ -582,6 +589,53 @@ void AQuitHUD::PlayMusic(USoundBase* Music)
 	{
 		MusicComponent->FadeIn(MusicFadeSeconds);
 	}
+}
+
+void AQuitHUD::RefreshAmbience(bool bWant)
+{
+	// IsValid: 에셋에 Looping을 안 켜서 한 번 끝나 저절로 지워졌으면 다시 튼다.
+	const bool bPlaying = IsValid(AmbienceComponent);
+
+	if (bWant && MatchAmbience && !bPlaying)
+	{
+		// 배경음과 같은 방법: 2D 소리를 만들어서 커지면서 시작. 컴포넌트를 받아 둬야 나중에 줄이며 끌 수 있다.
+		AmbienceComponent = UGameplayStatics::CreateSound2D(this, MatchAmbience, 1.f, 1.f, 0.f, nullptr, false, true);
+		if (AmbienceComponent)
+		{
+			AmbienceComponent->FadeIn(MusicFadeSeconds);
+		}
+	}
+	else if (!bWant && bPlaying)
+	{
+		AmbienceComponent->FadeOut(MusicFadeSeconds, 0.f);
+		AmbienceComponent = nullptr;
+	}
+}
+
+void AQuitHUD::DuckMusic(float Seconds, float Volume)
+{
+	// 지금 나오는 배경음이 없으면 줄일 것도 없다.
+	if (!IsValid(MusicComponent) || Seconds <= 0.f)
+	{
+		return;
+	}
+
+	// AdjustVolume: 곡을 멈추지 않고 크기만 0.3초 동안 바꾼다. (FadeOut은 끝나면 곡이 멈춰서 안 씀)
+	MusicComponent->AdjustVolume(0.3f, FMath::Clamp(Volume, 0.f, 1.f));
+	DuckedMusicComponent = MusicComponent.Get();
+
+	// Seconds 뒤에 되돌린다. 같은 타이머를 다시 걸면 앞 것은 취소돼서, 겹쳐 불려도 마지막 소리가 끝날 때 한 번만 되돌린다.
+	GetWorldTimerManager().SetTimer(MusicDuckTimer, this, &AQuitHUD::RestoreMusicVolume, Seconds, false);
+}
+
+void AQuitHUD::RestoreMusicVolume()
+{
+	// 그 사이 경기 단계가 바뀌어 다른 곡이 됐으면(새 곡은 원래 크기로 시작) 건드리지 않는다.
+	if (IsValid(MusicComponent) && MusicComponent == DuckedMusicComponent.Get())
+	{
+		MusicComponent->AdjustVolume(0.8f, 1.f);
+	}
+	DuckedMusicComponent.Reset();
 }
 
 void AQuitHUD::PlayFeedbackSound(USoundBase* Sound)
