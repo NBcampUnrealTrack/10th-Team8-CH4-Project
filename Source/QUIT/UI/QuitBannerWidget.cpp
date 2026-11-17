@@ -1,5 +1,6 @@
 // QuitBannerWidget.cpp
 #include "UI/QuitBannerWidget.h"
+#include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "Components/TextBlock.h"
 
 void UQuitBannerWidget::NativePreConstruct()
@@ -53,6 +54,7 @@ void UQuitBannerWidget::ShowBanner(const FText& Title, const FText& Subtitle)
 	Elapsed = 0.f;
 	ShowWidget();
 	ApplyAnimation();
+	PlayUISound(ShowSound);
 }
 
 void UQuitBannerWidget::HideBanner()

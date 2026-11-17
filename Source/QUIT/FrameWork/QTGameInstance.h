@@ -11,29 +11,49 @@ class QUIT_API UQTGameInstance : public UGameInstance
 	GENERATED_BODY()
 
 public:
-	/** 서버·로컬. 기본 닉네임 후보의 기본값을 설정함 **/
+	/** 기본 닉네임 후보의 기본값을 설정함 **/
 	UQTGameInstance();
 
-	/** 서버·로컬. 실행할 때 기본 닉네임을 한 번 생성함 **/
+	/** 실행할 때 기본 닉네임을 한 번 생성함 **/
 	virtual void Init() override;
 
-	/** 로컬. 대기실에서 닉네임을 저장하고, 참가 중이면 자기 PlayerState에 변경을 요청함 **/
+	/** 로컬 닉네임을 저장하고, 대기실에 있다면 자기 PlayerState에 제출함 **/
 	UFUNCTION(BlueprintCallable, Category = "QT|Nickname")
 	void set_nickname(const FString& in_nickname);
 
-	/** 로컬. 현재 실행 중에 저장된 닉네임을 조회함 **/
+	/** 현재 실행 중 저장된 로컬 닉네임 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Nickname")
 	FString get_nickname() const;
 
-	/** 로컬. 대기실 닉네임을 자기 PlayerState에 반영하도록 요청함. 서버가 WaitingToStart인지 최종 판정함. **/
-	void submit_local_nickname(const FString& in_nickname);
+	// 게임을 켜 둔 동안에만 유지하는 로컬 속 식별값.
+	const FString& get_reconnect_id() const;
+
+	/** MainMap을 리슨 서버로 다시 여는 요청을 시작함. true는 속 성공 확정이 아님 **/
+	UFUNCTION(BlueprintCallable, Category = "QT|Room")
+	bool host_room();
+
+	/** 입력한 IPv4 주소로 접속을 요청함. true는 접속 성공 확정이 아님 **/
+	UFUNCTION(BlueprintCallable, Category = "QT|Room")
+	bool join_room_by_ip(const FString& in_address);
+
+	/** 방 만들기/참가를 요청했고 현재 리슨 서버 또는 클라이언트 월드에 있는지 확인함 **/
+	UFUNCTION(BlueprintPure, Category = "QT|Room")
+	bool is_in_room() const;
 
 protected:
-	/** 서버·로컬. 기본 닉네임을 만들 때 무작위로 선택할 이름 목록 **/
+	/** 기본 닉네임을 만들 때 무작위로 선택할 이름 목록 **/
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "QT|Nickname")
 	TArray<FString> default_nicknames;
 
-	/** 로컬. 디스크에 저장하거나 네트워크로 복제하지 않는 닉네임 **/
+	/** 디스크에 저장하거나 네트워크로 복제하지 않는 로컬 닉네임 **/
 	UPROPERTY(Transient)
 	FString nickname;
+
+	// 디스크에 저장하지 않음. 게임 프로세스가 종료되면 사라짐.
+	UPROPERTY(Transient)
+	FString reconnect_id;
+
+	/** MainMap을 다시 열어도 로컬 화면의 방 진입 요청 상태를 유지함 **/
+	UPROPERTY(Transient)
+	bool room_entry_requested = false;
 };

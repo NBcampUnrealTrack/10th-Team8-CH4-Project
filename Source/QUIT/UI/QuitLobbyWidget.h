@@ -182,6 +182,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "1"))
 	int32 MaxNotices = 8;
 
+	/** 로비 소식이 한 줄 들어올 때 소리. 비워 두면 소리 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> NoticeSound;
+
 	/** 디자이너 미리보기: 로비를 보이게 한다. WBP_HUD에 넣은 로비는 꺼야 HUD 디자이너에서 다른 칸이 보인다. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI|Preview")
 	bool bPreviewOpen = true;
