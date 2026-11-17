@@ -5,6 +5,8 @@
 #include "Engine/GameInstance.h"
 #include "UI/QuitNameplateComponent.h"
 #include "UI/QuitNameplateWidget.h"
+#include "UI/QuitMissionMarkerComponent.h"
+#include "UI/QuitMissionMarkerWidget.h"
 #include "FrameWork/QTGameState.h"
 #include "FrameWork/QTPlayerState.h"
 #include "Character/QUITCharacter.h"          // 명찰 스턴 표시에 IsStunned를 쓰려고 (캐릭터 파트)
@@ -162,6 +164,7 @@ void AQuitHUD::BeginPlay()
 	// 접속 주소 뒤 ?Name=으로도 보내지만, 엔진이 온라인 서브시스템 이름("PC-…")으로 덮어써서 접속한 뒤에 한 번 더 바꾼다.
 	// SetName은 엔진 기본 기능(ServerChangeName)이라 서버의 게임 모드가 이름을 바꾸고, 모두에게 복제된다.
 	// 메뉴를 거치지 않고 맵을 바로 열면(PIE 테스트) 비어 있어서 그대로 둔다.
+	// 메인 메뉴가 성은님 GameInstance 닉네임(set_nickname)도 같은 값으로 맞춰 두어서, 성은님 쪽 닉네임 전송과 겹쳐도 같은 이름이 들어간다.
 	if (const UGameInstance* GameInstance = GetGameInstance())
 	{
 		if (const UQuitNicknameSubsystem* NicknameSubsystem = GameInstance->GetSubsystem<UQuitNicknameSubsystem>())
@@ -300,6 +303,9 @@ void AQuitHUD::RefreshFromGame()
 
 	// 머리 위 명찰은 "나"가 누군지 몰라도 된다. (내 명찰은 명찰 컴포넌트가 알아서 숨김) 그래서 내 PlayerState를 기다리기 전에 한다.
 	RefreshNameplates(GameState);
+
+	// 미션 물건 위 화살표도 "나"의 PlayerState 없이 된다. (내 층 · 내 캐릭터 위치만 본다)
+	RefreshMissionMarkers();
 
 	// 내 PlayerState는 클라이언트에서 조금 늦게 올 수 있다. 와야 "나"인지 알 수 있어서 그때까지 기다린다.
 	const APlayerController* PC = GetOwningPlayerController();
@@ -614,7 +620,6 @@ void AQuitHUD::ResetLobby()
 	LastLobbyInfo = FQuitLobbyInfo();
 	LobbyMembers.Reset();
 	bLobbyOpened = false;
-	bLocalLobbyReady = false;
 
 	if (HUDWidget)
 	{
@@ -624,11 +629,9 @@ void AQuitHUD::ResetLobby()
 
 bool AQuitHUD::IsPlayerReady(const APlayerState* PlayerState) const
 {
-	// TODO(성은님 준비 상태): PlayerState에 준비 값이 생기면 여기서 그 값을 읽는다.
-	//   예) const AQTPlayerState* QTPlayerState = Cast<AQTPlayerState>(PlayerState); return QTPlayerState && QTPlayerState->(준비 값);
-	// 지금은 테스트용: 내 카드만 내 준비 버튼 상태를 따르고, 다른 사람은 모두 "대기 중"이다.
-	const APlayerController* PC = GetOwningPlayerController();
-	return PC && PlayerState && PlayerState == PC->GetPlayerState<APlayerState>() && bLocalLobbyReady;
+	// 준비 값은 서버가 바꾸고 모두에게 복제된다. (성은님 파트) 그래서 어느 컴퓨터에서 읽어도 같은 값이다.
+	const AQTPlayerState* QTPlayerState = Cast<AQTPlayerState>(PlayerState);
+	return QTPlayerState && QTPlayerState->is_ready();
 }
 
 bool AQuitHUD::IsSameLobby(const FQuitLobbyInfo& A, const FQuitLobbyInfo& B)
@@ -657,11 +660,17 @@ bool AQuitHUD::IsSameLobby(const FQuitLobbyInfo& A, const FQuitLobbyInfo& B)
 
 void AQuitHUD::HandleLobbyReadyClicked()
 {
-	// TODO(성은님 준비 상태): 서버 RPC로 준비 / 준비 취소를 보낸다.
-	//   예) MyPlayerState->(준비 RPC)(!IsPlayerReady(MyPlayerState));
-	//   서버가 준비 값을 바꾸면 모두에게 복제되고, RefreshLobby가 0.1초 안에 모두의 화면에 반영한다. (여기서 화면을 직접 바꿀 필요 없음)
-	// 지금은 테스트용으로 내 화면에서만 바꾼다. (다른 사람 화면에는 안 보이고, 경기 시작 조건에도 안 들어간다)
-	bLocalLobbyReady = !bLocalLobbyReady;
+	// 서버에 준비 / 준비 취소를 보낸다. (성은님 파트 server_set_ready. 대기 시간이 아니면 서버가 거절한다)
+	// 서버가 값을 바꾸면 모두에게 복제되고, RefreshLobby가 0.1초 안에 모두의 화면(카드 · 로비 소식)에 반영한다.
+	// 그래서 여기서 화면을 직접 바꾸지 않는다. (직접 바꾸면 서버가 거절했을 때 내 화면만 틀어진다)
+	const APlayerController* PC = GetOwningPlayerController();
+	AQTPlayerState* MyPlayerState = PC ? PC->GetPlayerState<AQTPlayerState>() : nullptr;
+	if (!MyPlayerState)
+	{
+		return;
+	}
+
+	MyPlayerState->server_set_ready(!MyPlayerState->is_ready());
 }
 
 void AQuitHUD::HandleLobbyLeaveClicked()
@@ -1078,6 +1087,117 @@ UQuitNameplateComponent* AQuitHUD::FindOrAddNameplate(APawn* Pawn) const
 	// 게임 중에 만든 컴포넌트는 등록해야 동작한다. 등록하면 바로 시작(BeginPlay)하면서 명찰 위젯을 만든다.
 	Nameplate->RegisterComponent();
 	return Nameplate;
+}
+
+void AQuitHUD::RefreshMissionMarkers()
+{
+	// BP_QuitHUD에 화살표 위젯을 안 넣었으면 화살표는 쓰지 않는다.
+	UWorld* World = GetWorld();
+	if (!World || !HUDWidget || !MissionMarkerWidgetClass)
+	{
+		return;
+	}
+
+	// 로비 · 결과 화면이 떠 있는 동안은 전부 숨긴다. (화면 공간 위젯이라 창 뒤로 비쳐 보일 수 있다)
+	const bool bHideAll = HUDWidget->IsLobbyShown() || HUDWidget->IsResultShown();
+
+	for (TActorIterator<AMissionActor> It(World); It; ++It)
+	{
+		AMissionActor* Mission = *It;
+		if (!IsValid(Mission))
+		{
+			continue;
+		}
+
+		UQuitMissionMarkerComponent* Marker = FindOrAddMissionMarker(Mission);
+		if (!Marker)
+		{
+			continue;
+		}
+
+		// 포스트잇에 나오는 미션만: 이름이 있고, 숨긴 번호가 아니고, 내가 있는 층 (층을 모르는 맵이면 층은 안 본다)
+		const bool bListed = !Mission->missionName.IsEmpty()
+			&& !TodoHiddenMissionNumbers.Contains(GetMissionNumber(Mission))
+			&& (LastMyFloor == INDEX_NONE || GetFloorAt(Mission->GetActorLocation()) == LastMyFloor);
+
+		// 지금 하러 갈 수 있는 미션만: 끝내서 쿨타임 중이거나, 누가(나 포함) 하는 중이면 숨긴다.
+		const bool bAvailable = !Mission->isOnCooldown && !Mission->isMissionStarted;
+
+		// 바라봐서 외곽선이 켜진 미션은 외곽선 · E 안내가 대신 알려 주니까 화살표를 숨긴다. (화살표가 물건 앞을 가리지 않게)
+		const bool bAimed = OutlinedMission.Get() == Mission;
+
+		Marker->SetMarkerWanted(!bHideAll && bListed && bAvailable && !bAimed);
+	}
+}
+
+UQuitMissionMarkerComponent* AQuitHUD::FindOrAddMissionMarker(AMissionActor* Mission) const
+{
+	// 지난번에 붙였으면 그걸 쓴다.
+	if (UQuitMissionMarkerComponent* Existing = Mission->FindComponentByClass<UQuitMissionMarkerComponent>())
+	{
+		return Existing;
+	}
+
+	USceneComponent* Root = Mission->GetRootComponent();
+	if (!Root || !MissionMarkerWidgetClass)
+	{
+		return nullptr;
+	}
+
+	// 붙이기 전에 자리를 잰다. (붙인 뒤에 재면 화살표 컴포넌트도 메시 종류라서 섞일 수 있다)
+	const FVector MarkerLocation = GetMissionMarkerLocation(Mission);
+
+	// 명찰과 같은 방법: 이 컴퓨터 화면에만 쓰는 컴포넌트라 복제하지 않고, 미션 BP(미션 파트)도 안 고친다.
+	// 화면 공간 · 크기 · 기준점(아래 가운데)은 화살표 컴포넌트 생성자가 정해 둔다. 여기서는 위젯 · 거리 · 위치만 넣는다.
+	UQuitMissionMarkerComponent* Marker = NewObject<UQuitMissionMarkerComponent>(Mission);
+	Marker->SetWidgetClass(MissionMarkerWidgetClass);
+	Marker->SetFadeDistances(MissionMarkerShowDistance, MissionMarkerHideDistance);
+	Marker->SetupAttachment(Root);
+
+	// 게임 중에 만든 컴포넌트는 등록해야 동작한다. 등록하면 바로 시작(BeginPlay)하면서 화살표 위젯을 만든다.
+	Marker->RegisterComponent();
+
+	// 월드 위치로 넣으면 미션 액터 기준 상대 위치로 바꿔서 저장된다. (액터가 돌아가 있거나 크기가 달라도 맞는 자리)
+	Marker->SetWorldLocation(MarkerLocation);
+	return Marker;
+}
+
+FVector AQuitHUD::GetMissionMarkerLocation(AMissionActor* Mission) const
+{
+	// 미션 액터 + 붙어 있는 액터(소품)의 메시. 외곽선이 그려지는 메시와 같은 범위다. (SetOutline 참고)
+	// 미션 범위(구)는 메시가 아니라서 안 들어간다. 위젯 컴포넌트(명찰 · 화살표)는 메시 종류라서 빼고 잰다.
+	TArray<AActor*> Actors;
+	Mission->GetAttachedActors(Actors, true, true);
+	Actors.Add(Mission);
+
+	FBox Box(ForceInit);
+	for (AActor* Each : Actors)
+	{
+		if (!IsValid(Each) || Each->IsHidden())
+		{
+			continue;
+		}
+
+		TArray<UMeshComponent*> Meshes;
+		Each->GetComponents<UMeshComponent>(Meshes);
+		for (const UMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh && Mesh->IsRegistered() && Mesh->IsVisible() && !Mesh->IsA<UWidgetComponent>())
+			{
+				Box += Mesh->Bounds.GetBox();
+			}
+		}
+	}
+
+	// 보이는 메시가 없으면(범위만 있는 미션) 액터 위치에서 정해 둔 높이만큼 위
+	if (!Box.IsValid)
+	{
+		return Mission->GetActorLocation() + FVector(0.f, 0.f, MissionMarkerFallbackHeight);
+	}
+
+	// 상자 위쪽 가운데에서 조금 더 위. 화살표 끝이 여기에 온다.
+	const FVector Center = Box.GetCenter();
+	return FVector(Center.X, Center.Y, Box.Max.Z + MissionMarkerGap);
 }
 
 void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)

@@ -2,10 +2,6 @@
 #include "UI/QuitLobbyWidget.h"
 #include "Sound/SoundBase.h"                // PlayUISound에 넘기는 소리
 #include "UI/QuitNameplateWidget.h"
-
-#include "FrameWork/QTPlayerState.h"
-#include "GameFramework/PlayerController.h"
-
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
@@ -254,24 +250,10 @@ FQuitLobbyInfo UQuitLobbyWidget::MakePreviewLobby(int32 PlayerCount, bool bMeRea
 
 void UQuitLobbyWidget::HandleReadyClicked()
 {
-	UE_LOG(LogTemp, Warning, TEXT("!! 로비 준비 버튼 클릭"));
-
-	APlayerController* owner_controller = GetOwningPlayer();
-	AQTPlayerState* player_state = IsValid(owner_controller) ? owner_controller->GetPlayerState<AQTPlayerState>() : nullptr;
-	if (!IsValid(player_state))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("!! 로비 준비 요청 실패: 위젯의 Owning Player 또는 QTPlayerState가 없습니다."));
-		return;
-	}
-
-	const bool new_ready = !player_state->is_ready();
-	UE_LOG(LogTemp, Warning, TEXT("!! 로비 준비 요청. PlayerId: %d / 요청: %s"),
-		player_state->GetPlayerId(), new_ready ? TEXT("true") : TEXT("false"));
-
-	player_state->server_set_ready(new_ready);
+	// 눌렸다고 알리기만 한다. 서버에 준비 값을 보내는 건 HUD 매니저(AQuitHUD::HandleLobbyReadyClicked)가 한다.
+	// (위젯은 받은 값만 그리고 게임 쪽 호출은 HUD에 모은다. 여기서도 보내면 요청이 두 번 간다)
 	OnReadyClicked.Broadcast();
 }
-
 
 void UQuitLobbyWidget::HandleLeaveClicked()
 {
