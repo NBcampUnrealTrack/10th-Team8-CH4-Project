@@ -934,6 +934,10 @@ void AQuitHUD::RefreshLetter(const AQTGameState* GameState, const AQTPlayerState
 		}
 	}
 
+	// 스킬 칸: 사직서가 나와야 스킬을 쓸 수 있다. 캐릭터 코드(AreSkillsUnlocked)가 보는 값과 같은 is_letter_released()로 정한다.
+	// 위 bChanged에 bReleased가 들어 있어서, 사직서가 나온 순간 여기까지 와서 칸이 풀린다. (그 전에는 HUD 위젯이 잠긴 채로 시작)
+	HUDWidget->SetSkillsUnlocked(bReleased);
+
 	// 화면
 	if (!bReleased || State == EQTLetterState::Locked)
 	{

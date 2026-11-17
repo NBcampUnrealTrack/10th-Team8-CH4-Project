@@ -343,7 +343,7 @@ private:
 	/** 분노 게이지 · 순위 · 사원증 · 게이지 로그 */
 	void RefreshPlayers(const AQTGameState* GameState, const AQTPlayerState* MyPlayerState);
 
-	/** 사직서 알림 · 사직서 든 화면 · 사직서 로그 */
+	/** 사직서 알림 · 사직서 든 화면 · 사직서 로그 · 스킬 칸 잠김(사직서가 나오기 전) */
 	void RefreshLetter(const AQTGameState* GameState, const AQTPlayerState* MyPlayerState);
 
 	/** 메신저 창이 열려 있으면 부장과의 거리를 보고 경고 띠를 켜고 끈다. GameState가 없어도 돈다. */

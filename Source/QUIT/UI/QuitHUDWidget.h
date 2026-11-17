@@ -38,6 +38,8 @@ class AQuitHUD;
  * - 사직서를 들었는지(SetHoldingLetter)에 따라 화면 상태가 바뀐다.
  *   (평소: 몸통 박치기만 · 포스트잇 미션 목록 / 든 동안: 몸통 박치기 잠김 + 구르기 · 포스트잇 탈출 체크리스트)
  * - 사직서를 막 들었을 때(false → true)는 "사직서 획득!" 배너가 저절로 뜬다.
+ * - 사직서가 나오기 전에는 몸통 박치기 칸도 잠겨 있다("사직서가 나오면 사용 가능"). 사직서가 나오면 HUD 매니저가 SetSkillsUnlocked(true)로 푼다.
+ *   (캐릭터 코드도 사직서가 나와야 스킬이 나간다. 칸이 "사용 가능"인데 안 나가는 일이 없게 같은 기준을 쓴다)
  * - 탈출 조건은 분노 게이지 100 + 사직서. 사직서는 게이지와 상관없이 들 수 있지만, 정문 위치 표시("1층 정문 32m")는
  *   둘 다 갖췄을 때만 켜진다. 든 채로 게이지가 100이 되는 순간에는 "퇴사 가능!" 배너가 뜬다. 정문은 QuitGate 태그가 붙은 액터.
  * - 엘리베이터 층 선택 창을 열고 닫는다(OpenElevatorPanel · CloseElevatorPanel). 고른 층은 OnElevatorFloorSelected로 알린다.
@@ -185,7 +187,7 @@ public:
 	/** 내가 사직서를 들었는지에 따라 화면을 바꾼다.
 	 *  true:  몸통 박치기 잠김 · 구르기 칸 나타남 · 사직서 알림 "내가 들고 있어요" · 분노 게이지가 100이면 정문 위치 표시 켜짐
 	 *         · 포스트잇이 탈출 체크리스트("분노 게이지 100 채우기" · "사직서 들고 정문으로!")로 바뀜
-	 *  false: 몸통 박치기 다시 사용 · 구르기 칸 숨김 · 정문 위치 표시 꺼짐 · 포스트잇이 미션 목록으로 돌아옴
+	 *  false: 몸통 박치기 다시 사용(사직서가 나오기 전이면 계속 잠김) · 구르기 칸 숨김 · 정문 위치 표시 꺼짐 · 포스트잇이 미션 목록으로 돌아옴
 	 *         (놓은 뒤 사직서가 어디 있는지는 ShowLetterOnFloor / ShowLetterHolder로 따로 바꾼다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetHoldingLetter(bool bHolding);
@@ -193,6 +195,12 @@ public:
 	/** 지금 사직서를 든 화면이면 true */
 	UFUNCTION(BlueprintPure, Category = "Quit|UI")
 	bool IsHoldingLetter() const;
+
+	/** 스킬이 풀렸는지(사직서가 나왔는지)에 따라 몸통 박치기 칸을 잠그고 푼다.
+	 *  false: 몸통 박치기 잠김 + "사직서가 나오면 사용 가능"(SkillsLockedReason) / true: 다시 사용 (사직서를 든 동안은 그대로 잠김)
+	 *  처음엔 잠긴 채로 시작한다. 사직서가 나오면 HUD 매니저가 true로 불러 주니까, 보통은 따로 부를 일이 없다. */
+	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
+	void SetSkillsUnlocked(bool bUnlocked);
 
 	/** "사직서 획득!" 배너를 띄운다. 아래 줄은 마지막으로 받은 분노 게이지로 고른다.
 	 *  (100이면 LetterBannerReadyText, 아니면 LetterBannerNotReadyText)
@@ -477,9 +485,18 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (ClampMin = "1"))
 	int32 QuitAnger = 100;
 
+	/** 사직서가 나오기 전 몸통 박치기 칸의 잠김 이유. Shift+Enter로 줄을 바꿀 수 있다.
+	 *  (사직서를 든 동안의 잠김 이유는 BodySlamSlot의 Details → Locked Reason) */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI", meta = (MultiLine = "true"))
+	FText SkillsLockedReason = FText::FromString(TEXT("사직서가 나오면\n사용 가능"));
+
 	/** 디자이너 미리보기: 사직서를 든 화면으로 보기. 게임에는 영향 없음 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	bool bPreviewHoldingLetter = false;
+
+	/** 디자이너 미리보기: 사직서가 나오기 전 화면으로 보기(몸통 박치기 잠김). 게임에는 영향 없음 */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI")
+	bool bPreviewSkillsLocked = false;
 
 private:
 	/** 엘리베이터 창에서 층을 골랐을 때: 창을 닫고 화면을 어둡게 한다. 고른 층은 다 어두워질 때까지 기억해 둔다. */
@@ -543,6 +560,10 @@ private:
 	/** 정문 위치 표시를 탈출 조건(사직서 + 분노 게이지 100)을 갖췄을 때만 켠다. */
 	void RefreshGateMarker();
 
+	/** 몸통 박치기 칸을 지금 상태에 맞게 잠그고 푼다. 못 쓰는 이유가 두 가지라 이유 문장도 같이 고른다.
+	 *  사직서를 든 동안 → 칸의 Locked Reason / 사직서가 나오기 전 → SkillsLockedReason / 둘 다 아니면 풀림 */
+	void RefreshBodySlamLock();
+
 	/** 마지막으로 받은 남은 근무 시간(초). 게임 로그 시각을 찍을 때 쓴다. */
 	float LastRemainingSeconds = 0.f;
 
@@ -551,6 +572,9 @@ private:
 
 	/** 지금 사직서를 든 화면인지. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */
 	bool bHoldingLetter = false;
+
+	/** 스킬이 풀렸는지(사직서가 나왔는지). 처음엔 잠김. 위젯이 다시 만들어져도 이 값으로 다시 칠한다. */
+	bool bSkillsUnlocked = false;
 
 	/** 지금 층. SetCurrentFloor로 받은 값 (-1 = 아직 모름) */
 	int32 CurrentFloor = INDEX_NONE;
