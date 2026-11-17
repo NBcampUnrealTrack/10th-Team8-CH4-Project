@@ -25,10 +25,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "QT|Nickname")
 	FString get_nickname() const;
 
-	// 게임을 켜 둔 동안에만 유지하는 로컬 속 식별값.
+	// 게임을 켜 둔 동안에만 유지하는 로컬 접속 식별값.
 	const FString& get_reconnect_id() const;
 
-	/** MainMap을 리슨 서버로 다시 여는 요청을 시작함. true는 속 성공 확정이 아님 **/
+	/** MainMap을 리슨 서버로 다시 여는 요청을 시작함. true는 접속 성공 확정이 아님 **/
 	UFUNCTION(BlueprintCallable, Category = "QT|Room")
 	bool host_room();
 
@@ -39,6 +39,12 @@ public:
 	/** 방 만들기/참가를 요청했고 현재 리슨 서버 또는 클라이언트 월드에 있는지 확인함 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Room")
 	bool is_in_room() const;
+
+	/** 이번 게임 실행에서 튜토리얼 팝업을 이미 표시했는지 **/
+	bool has_shown_tutorial_this_run() const;
+
+	/** 실제로 팝업을 표시한 뒤 호출한다. 다음 실행에서는 다시 false로 시작한다. **/
+	void mark_tutorial_shown_this_run();
 
 protected:
 	/** 기본 닉네임을 만들 때 무작위로 선택할 이름 목록 **/
@@ -56,4 +62,8 @@ protected:
 	/** MainMap을 다시 열어도 로컬 화면의 방 진입 요청 상태를 유지함 **/
 	UPROPERTY(Transient)
 	bool room_entry_requested = false;
+
+	/** 이번 실행에서 튜토리얼 팝업을 표시했는지. SaveGame에는 저장하지 않음. **/
+	UPROPERTY(Transient)
+	bool tutorial_shown_this_run = false;
 };

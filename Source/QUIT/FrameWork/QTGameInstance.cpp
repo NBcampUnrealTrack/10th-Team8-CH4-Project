@@ -141,6 +141,7 @@ void UQTGameInstance::Init()
 	const int32 random_number = FMath::RandRange(1000, 9999);
 	nickname = FString::Printf(TEXT("%s%d"), *selected_name, random_number);
 	room_entry_requested = false;
+	tutorial_shown_this_run = false;
 
 	// 맵 이동에는 유지되지만 게임을 다시 실행하면 새 값이 만들어진다.
 	reconnect_id = FGuid::NewGuid().ToString(EGuidFormats::Digits);
@@ -193,7 +194,6 @@ FString UQTGameInstance::get_nickname() const
 	return nickname;
 }
 
-// 식별값 자체는 UI에 표시하거나 로그에 출력하지 않는다.
 const FString& UQTGameInstance::get_reconnect_id() const
 {
 	return reconnect_id;
@@ -262,4 +262,14 @@ bool UQTGameInstance::is_in_room() const
 
 	/** 버튼 클릭만으로 접속 성공이라 판단하지 않고 현재 월드의 네트워크 모드도 확인함 **/
 	return world->GetNetMode() == NM_ListenServer || world->GetNetMode() == NM_Client;
+}
+
+bool UQTGameInstance::has_shown_tutorial_this_run() const
+{
+	return tutorial_shown_this_run;
+}
+
+void UQTGameInstance::mark_tutorial_shown_this_run()
+{
+	tutorial_shown_this_run = true;
 }

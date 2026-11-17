@@ -13,6 +13,10 @@
 #include "QuitHUD.generated.h"
 
 class UQuitHUDWidget;
+
+class UUserWidget;
+class UQTGameInstance;
+
 class UQuitNameplateComponent;
 class UQuitNameplateWidget;
 class UQuitMissionMarkerComponent;
@@ -126,6 +130,15 @@ protected:
 	/** 게임이 시작되면 만들 HUD 위젯 클래스. BP_QuitHUD에서 WBP_HUD를 넣는다. */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI")
 	TSubclassOf<UQuitHUDWidget> HUDWidgetClass;
+
+	/** 이번 실행에서 첫 매치 진입 시 표시할 팝업. BP_QuitHUD에서 WBP_Tutorial을 지정한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Tutorial")
+	TSubclassOf<UUserWidget> TutorialWidgetClass;
+
+	/** 현재 로컬 화면에 떠 있는 튜토리얼 팝업. */
+	UPROPERTY()
+	TObjectPtr<UUserWidget> TutorialWidget;
+
 
 	/** 게임 값을 몇 초마다 읽을지. 시계는 초 단위로만 바뀌어서 0.1초면 충분하다. */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Game", meta = (ClampMin = "0.02"))
@@ -345,6 +358,9 @@ private:
 
 	/** 남은 시간 · 근무 시작 / 끝 로그 · 끝나면 결과 화면 */
 	void RefreshMatch(const AQTGameState* GameState);
+
+	/** 매치 진행 중 처음 한 번만 로컬 튜토리얼 팝업을 띄운다. */
+	void TryShowTutorial(const AQTGameState* GameState);
 
 	/** 결과 화면을 채워서 띄운다. 경기가 끝나고 끝난 이유(시간 종료 · 퇴사)가 왔을 때 한 번 불린다. */
 	void ShowMatchResult(const AQTGameState* GameState, const FQTMatchResult& Result);
