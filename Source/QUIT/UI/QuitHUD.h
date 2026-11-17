@@ -28,6 +28,8 @@ class AMissionActor;
 class UMaterialInterface;
 class APostProcessVolume;
 class UWorld;
+class USoundBase;
+class UAudioComponent;
 
 /** 로비 소식용으로 HUD가 기억해 두는 참가자 한 명 (지난번에 본 이름 · 준비 상태 · 들어온 시각). 블루프린트에는 안 보인다. */
 struct FQuitLobbyMember
@@ -77,6 +79,9 @@ struct FQuitLobbyMember
   - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
 	들어옴 · 나감 · 준비를 로비 소식으로 한 줄씩 남긴다. 경기가 시작되면 로비를 닫는다.
 	준비 상태는 서버가 바꿔서 복제하는 PlayerState의 준비 값(성은님 파트 is_ready)을 읽고, 준비 버튼은 server_set_ready로 서버에 보낸다.
+  - 소리: 로비(대기 시간) · 경기 중 배경음을 경기 단계에 맞춰 바꿔 틀고(앞 곡은 줄어들고 새 곡은 커짐), 결과 화면이 뜨면 결과 음악을 한 번 튼다.
+	내 인벤토리에 아이템이 들어올 때 · 내 분노 게이지가 오를 때(미션 성공) · 내가 스턴에 걸리거나 들고 있던 사직서를 잃을 때 효과음을 낸다.
+	모두 내 화면에서만 나는 2D 소리다. 배경음 에셋은 Sound Class를 SC_BGM으로 해 둬서 설정 창 배경음 슬라이더를, 효과음은 효과음 슬라이더를 따른다.
   - QT 게임 모드가 아닌 맵(GameState가 AQTGameState가 아님)에서는 게임 값을 읽지 않는다. → 테스트 키만으로 확인할 수 있다.
 	부장 경고만은 GameState 없이 태그로 부장을 찾아서, 테스트 맵에서도 돈다.
 
@@ -211,6 +216,35 @@ protected:
 	/** 결과 화면 · 로비 · Esc 메뉴에서 나가기를 누르면 돌아갈 메인 메뉴 맵 */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Result")
 	TSoftObjectPtr<UWorld> MainMenuLevel = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/LSH/UI/Menu/L_MainMenu.L_MainMenu")));
+
+	/** 로비(경기 시작 전 대기 시간)에 반복해서 트는 배경음. 비우면 안 튼다.
+	 *  반복은 소리 에셋의 Looping, 볼륨은 에셋의 Sound Class(SC_BGM = 설정 창 배경음 슬라이더)를 따른다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> LobbyMusic;
+
+	/** 경기 중에 반복해서 트는 배경음. 비우면 안 튼다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> MatchMusic;
+
+	/** 결과 화면이 뜰 때 한 번 트는 짧은 음악. 경기 배경음은 그때 줄어들며 꺼진다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> ResultMusic;
+
+	/** 배경음이 바뀔 때 앞 곡이 줄어들고 새 곡이 커지는 시간(초). 0이면 바로 바뀐다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound", meta = (ClampMin = "0.0"))
+	float MusicFadeSeconds = 1.5f;
+
+	/** 내 인벤토리에 아이템이 들어왔을 때 (빈 칸이 채워지거나 다른 아이템으로 바뀜. 다 쓰거나 버려서 비면 안 남) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> ItemPickupSound;
+
+	/** 내 분노 게이지가 올랐을 때. 게이지는 미션 보상으로만 올라서 = 미션 성공 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> AngerGainSound;
+
+	/** 나한테 안 좋은 일이 생겼을 때: 스턴에 걸림(부장한테 잡힘 · 몸통 박치기에 맞음) · 들고 있던 사직서를 잃음 */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> FailSound;
 
 	/** 포스트잇 "오늘의 할 일"에 넣지 않을 미션 번호. 기본은 비어 있다.
 	 *  (엘리베이터 · 곳곳 미션도 그 미션이 놓인 층 포스트잇에 나온다. 한 층에 같은 번호가 여러 개면 한 줄로 합친다) */
@@ -377,6 +411,18 @@ private:
 	/** 화살표 끝이 올 자리: 미션 액터와 거기 붙은 소품의 보이는 메시를 다 감싸는 상자의 위쪽 가운데 + MissionMarkerGap */
 	FVector GetMissionMarkerLocation(AMissionActor* Mission) const;
 
+	/** 경기 단계에 맞는 배경음을 고른다. 로비 = LobbyMusic, 경기 중 = MatchMusic, 끝남 = 끔 (결과 음악은 결과 화면이 뜰 때 따로) */
+	void RefreshMusic(EQTMatchPhase Phase);
+
+	/** 배경음을 Music으로 바꾼다. 앞 곡은 줄어들며 멈추고 새 곡은 커지며 시작한다. 같은 곡이면 그대로 두고, nullptr이면 끄기만 한다. */
+	void PlayMusic(USoundBase* Music);
+
+	/** 효과음을 내 화면에서 한 번 낸다. 처음 한 번 다 읽기 전(bSnapshotReady 전)에는 안 낸다. (들어오자마자 소리가 나지 않게) */
+	void PlayFeedbackSound(USoundBase* Sound);
+
+	/** 실패 소리. 스턴과 사직서 잃음은 같은 순간에 같이 생기기 쉬워서, 한 번 낸 뒤 FailSoundGap초 안에는 다시 안 낸다. */
+	void PlayFailSound();
+
 	/** 내 인벤토리 두 칸. 들고 있는 아이템이 바뀐 칸만 다시 채운다. (줍기 · Q 사용 · G 버리기) */
 	void RefreshInventory(const AQTPlayerState* MyPlayerState);
 
@@ -445,6 +491,20 @@ private:
 
 	/** 지난번 내 분노 게이지 (-1 = 아직 안 넣음) */
 	int32 LastMyAnger = INDEX_NONE;
+
+	/** 지난번에 내가 스턴 상태였는지 (막 걸린 순간에만 실패 소리를 내려고) */
+	bool bLastMyStunned = false;
+
+	/** 마지막으로 실패 소리를 낸 시각(게임 시간, 초) */
+	double LastFailSoundTime = -100.0;
+
+	/** 지금 틀고 있는 배경음 (2D 소리 컴포넌트). 곡이 바뀌면 줄어들며 멈춘 뒤 저절로 지워진다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> MusicComponent;
+
+	/** 지금 틀고 있는 배경음 에셋. 0.1초마다 같은 곡을 다시 틀지 않으려고 기억해 둔다. */
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> CurrentMusic;
 
 	/** 지난번 사원증 이름 · 자리 번호 */
 	FText LastIdCardName;

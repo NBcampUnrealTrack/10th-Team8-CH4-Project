@@ -10,6 +10,8 @@ class UButton;
 class UEditableTextBox;
 class UTextBlock;
 class UWorld;
+class USoundBase;
+class UAudioComponent;
 
 /**
  * 메인 메뉴 화면 (WBP_MainMenu의 부모, 담당: UI 파트)
@@ -25,6 +27,7 @@ class UWorld;
  *   (접속 주소 뒤 "?Name=닉네임"도 붙이지만, 엔진이 온라인 서브시스템 이름 "PC-…"로 덮어써서 이것만으로는 안 바뀐다)
  * - 마지막에 쓴 닉네임 · IP를 기억해 두었다가 다음에 켜면 채워 둔다. (Saved/Config의 GameUserSettings.ini)
  * - 화면이 뜨면 마우스 커서를 보이고 키보드 · 마우스를 이 화면에만 보낸다. (UI Only, 닉네임 칸에 바로 입력)
+ * - 화면이 뜨면 메뉴 배경음(MenuMusic)을 반복해서 튼다. 방 만들기 · 참가로 맵을 옮기면 맵과 같이 저절로 꺼진다.
  */
 UCLASS(Abstract)
 class QUIT_API UQuitMainMenuWidget : public UQuitUserWidget
@@ -107,6 +110,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI|Message")
 	FText JoiningMessage = FText::FromString(TEXT("{0}에 접속하는 중…"));
 
+	/** 메뉴에서 반복해서 트는 배경음. 비우면 안 튼다. 로비와 같은 곡을 넣으면 메뉴 → 로비로 넘어가도 분위기가 이어진다.
+	 *  반복은 소리 에셋의 Looping, 볼륨은 에셋의 Sound Class(SC_BGM = 설정 창 배경음 슬라이더)를 따른다. */
+	UPROPERTY(EditAnywhere, Category = "Quit|UI|Sound")
+	TObjectPtr<USoundBase> MenuMusic;
+
 private:
 	UFUNCTION()
 	void HandleHostClicked();
@@ -143,4 +151,8 @@ private:
 
 	/** 저장해 둔 닉네임 · IP를 칸에 채운다. */
 	void LoadLastInput();
+
+	/** 메뉴 배경음 컴포넌트. 화면이 다시 붙어도(NativeConstruct가 또 불려도) 두 번 틀지 않게 기억해 둔다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> MenuMusicComponent;
 };

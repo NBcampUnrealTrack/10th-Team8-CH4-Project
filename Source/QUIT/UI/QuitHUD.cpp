@@ -26,12 +26,17 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/AudioComponent.h"        // 배경음을 줄이고 키우려고 (FadeIn · FadeOut)
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Components/InputComponent.h"        // 순위 칸 키(Tab)를 HUD가 직접 받으려고
 
 // 이 파일 안에서만 쓰는 도우미
 namespace
 {
+	// 실패 소리를 한 번 낸 뒤 다시 낼 수 있을 때까지의 시간(초). 스턴과 사직서 잃음이 같이 생겨도 한 번만 나게
+	constexpr double FailSoundGap = 1.0;
+
 	// 층 번호를 글자로 바꾼다. (0 → "지하 1층", 2 → "2층")
 	FString FloorText(int32 FloorIndex)
 	{
@@ -391,6 +396,9 @@ void AQuitHUD::RefreshMatch(const AQTGameState* GameState)
 		}
 	}
 
+	// 배경음: 로비 → 경기 중 → 끝남에 맞춰 바꾼다. (같은 곡이면 아무것도 안 함)
+	RefreshMusic(Phase);
+
 	LastPhase = Phase;
 }
 
@@ -456,6 +464,83 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 
 	// HUD 위젯이 열려 있던 창을 닫고 결과 화면을 띄운 뒤 커서를 보이게 한다. (WBP_HUD에 ResultWidget이 없으면 아무것도 안 함)
 	HUDWidget->ShowResult(Info);
+
+	// 결과 음악은 한 번만. (경기 배경음은 끝남 단계에서 RefreshMusic이 줄이며 끈다)
+	// 결과 화면이 뜨는 순간은 한 번뿐이라, 다른 효과음처럼 처음 읽기를 기다리지 않고 바로 낸다.
+	if (ResultMusic)
+	{
+		UGameplayStatics::PlaySound2D(this, ResultMusic);
+	}
+}
+
+void AQuitHUD::RefreshMusic(EQTMatchPhase Phase)
+{
+	switch (Phase)
+	{
+	case EQTMatchPhase::WaitingToStart:
+		PlayMusic(LobbyMusic);
+		break;
+	case EQTMatchPhase::Playing:
+		PlayMusic(MatchMusic);
+		break;
+	default:
+		// 끝남: 경기 배경음을 줄이며 끈다. 결과 음악(ResultMusic)은 결과 화면이 뜰 때 따로 나온다.
+		PlayMusic(nullptr);
+		break;
+	}
+}
+
+void AQuitHUD::PlayMusic(USoundBase* Music)
+{
+	// 같은 곡이 이미 나오고 있으면 그대로 둔다. 0.1초마다 불려서, 안 막으면 매번 처음부터 다시 튼다.
+	if (Music == CurrentMusic)
+	{
+		return;
+	}
+	CurrentMusic = Music;
+
+	// 앞 곡: MusicFadeSeconds 동안 줄어들다가 멈춘다. 멈추면 컴포넌트는 저절로 지워진다. (아래 CreateSound2D의 bAutoDestroy = true)
+	// IsValid: 에셋에 Looping을 안 켜서 곡이 한 번 끝나 저절로 지워진 경우도 있어서 확인한다.
+	if (IsValid(MusicComponent))
+	{
+		MusicComponent->FadeOut(MusicFadeSeconds, 0.f);
+	}
+	MusicComponent = nullptr;
+
+	if (!Music)
+	{
+		return;
+	}
+
+	// 새 곡: 2D 소리(어디에 있든 같은 크기)로 만들어서 커지면서 시작한다.
+	// HUD는 내 화면에만 있어서 내 컴퓨터에서만 들린다. 리슨 서버의 방장이 틀어도 다른 사람에게는 안 간다.
+	// PlaySound2D 대신 CreateSound2D를 쓰는 이유: 컴포넌트를 받아 둬야 다음 곡으로 바꿀 때 줄이며 끌 수 있어서
+	MusicComponent = UGameplayStatics::CreateSound2D(this, Music, 1.f, 1.f, 0.f, nullptr, false, true);
+	if (MusicComponent)
+	{
+		MusicComponent->FadeIn(MusicFadeSeconds);
+	}
+}
+
+void AQuitHUD::PlayFeedbackSound(USoundBase* Sound)
+{
+	// 처음 한 번 다 읽기 전에는 안 낸다. 접속하자마자 "들고 있던 아이템 · 원래 게이지"가 새로 생긴 것처럼 보여서 소리가 나지 않게
+	if (Sound && bSnapshotReady)
+	{
+		UGameplayStatics::PlaySound2D(this, Sound);
+	}
+}
+
+void AQuitHUD::PlayFailSound()
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if (Now - LastFailSoundTime < FailSoundGap)
+	{
+		return;
+	}
+	LastFailSoundTime = Now;
+	PlayFeedbackSound(FailSound);
 }
 
 void AQuitHUD::HandleResultLeaveClicked()
@@ -799,6 +884,7 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 {
 	const AQTPlayerState* Holder = GameState->get_letter_holder();
 	TArray<FQuitRankingEntry> Ranking;
+	bool bMyStunned = false;
 
 	for (APlayerState* PlayerState : GameState->PlayerArray)
 	{
@@ -845,8 +931,19 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 		// 스턴: 명찰과 같은 값(캐릭터 파트의 IsStunned). 순위 칸에 "스턴" 꼬리표
 		const AQUITCharacter* Character = Cast<AQUITCharacter>(PlayerState->GetPawn());
 		Entry.bIsStunned = Character && Character->IsStunned();
+		if (Entry.bIsMe)
+		{
+			bMyStunned = Entry.bIsStunned;
+		}
 		Ranking.Add(Entry);
 	}
+
+	// 내가 막 스턴에 걸렸으면 실패 소리 (부장한테 잡힘 · 몸통 박치기에 맞음). 걸려 있는 동안 계속 나지 않게 막 바뀐 순간만
+	if (bMyStunned && !bLastMyStunned)
+	{
+		PlayFailSound();
+	}
+	bLastMyStunned = bMyStunned;
 
 	// 순위: 바뀌었을 때만 다시 그린다.
 	if (!IsSameRanking(Ranking, LastRanking))
@@ -859,6 +956,11 @@ void AQuitHUD::RefreshPlayers(const AQTGameState* GameState, const AQTPlayerStat
 	const int32 MyAnger = MyPlayerState->get_anger_gauge();
 	if (MyAnger != LastMyAnger)
 	{
+		// 올랐으면 성공 소리. 게이지는 미션 보상으로만 올라서 = 미션 성공. (처음 읽은 값은 오른 게 아니라서 뺀다)
+		if (LastMyAnger != INDEX_NONE && MyAnger > LastMyAnger)
+		{
+			PlayFeedbackSound(AngerGainSound);
+		}
 		LastMyAnger = MyAnger;
 		HUDWidget->SetAnger(MyAnger);
 	}
@@ -931,6 +1033,14 @@ void AQuitHUD::RefreshLetter(const AQTGameState* GameState, const AQTPlayerState
 		else if (!Holder && OldHolder)
 		{
 			AddGameLog(EQuitLogType::BodySlam, GetDisplayName(GameState, OldHolder), FText::FromString(TEXT("사직서를 놓침")));
+		}
+
+		// 내가 들고 있던 사직서를 잃었으면(빼앗김 · 놓침) 실패 소리.
+		// 경기 중일 때만: 내가 사직서를 들고 정문으로 나가 이긴 순간에도 들고 있는 사람이 바뀌어서, 그때 실패 소리가 나지 않게
+		if (OldHolder && OldHolder == MyPlayerState && Holder != MyPlayerState
+			&& GameState->get_match_phase() == EQTMatchPhase::Playing)
+		{
+			PlayFailSound();
 		}
 	}
 
@@ -1208,9 +1318,14 @@ void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)
 {
 	// 아이템 칸은 서버가 바꾸고 클라이언트로 복제된다. (줍기 · Q 사용 · G 버리기)
 	// 바뀌었다는 이벤트가 따로 없어서 다른 값들처럼 0.1초마다 읽고, 바뀐 칸만 다시 채운다.
+	// 빈 칸이 채워졌거나 다른 아이템으로 바뀌었으면 = 주웠음. 다 쓰거나 버려서 빈 칸이 되면 소리를 안 낸다.
+	// 두 칸이 한 번에 바뀌어도 소리는 한 번만
+	bool bPickedUp = false;
+
 	const UItemDefinition* GeneralItem = MyPlayerState->get_general_item();
 	if (GeneralItem != LastGeneralItem.Get())
 	{
+		bPickedUp |= (GeneralItem != nullptr);
 		LastGeneralItem = GeneralItem;
 		FillInventorySlot(0, GeneralItem, false);
 	}
@@ -1218,8 +1333,14 @@ void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)
 	const UItemDefinition* MissionItem = MyPlayerState->get_mission_item();
 	if (MissionItem != LastMissionItem.Get())
 	{
+		bPickedUp |= (MissionItem != nullptr);
 		LastMissionItem = MissionItem;
 		FillInventorySlot(1, MissionItem, true);
+	}
+
+	if (bPickedUp)
+	{
+		PlayFeedbackSound(ItemPickupSound);
 	}
 }
 
