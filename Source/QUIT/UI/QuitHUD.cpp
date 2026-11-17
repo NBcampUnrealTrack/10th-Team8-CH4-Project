@@ -416,6 +416,11 @@ void AQuitHUD::TryShowTutorial(const AQTGameState* GameState)
 {
 	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Playing || !HUDWidget || HUDWidget->IsLobbyShown() || !TutorialWidgetClass)
 	{
+		UE_LOG(LogTemp, Warning, TEXT("!! TryShowTutorial 진입: Phase=%d / HUDWidget=%s / TutorialClass=%s"),
+			GameState ? static_cast<int32>(GameState->get_match_phase()) : -1,
+			*GetNameSafe(HUDWidget.Get()),
+			*GetNameSafe(TutorialWidgetClass.Get()));
+
 		return;
 	}
 
@@ -427,11 +432,14 @@ void AQuitHUD::TryShowTutorial(const AQTGameState* GameState)
 		return;
 	}
 
+
+
 	UUserWidget* NewTutorial = CreateWidget<UUserWidget>(PC, TutorialWidgetClass);
 	if (!IsValid(NewTutorial))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("AQuitHUD: WBP_Tutorial 생성 실패."));
 		return;
+
 	}
 
 	TutorialWidget = NewTutorial;
