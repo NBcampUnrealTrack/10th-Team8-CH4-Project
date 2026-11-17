@@ -79,6 +79,8 @@ struct FQuitLobbyMember
   - 경기 시작 전(대기 시간)에는 로비 화면을 띄운다. 참가자 카드(자리 순) · 방 이름 · 인원 · 준비 상태를 넣고,
 	들어옴 · 나감 · 준비를 로비 소식으로 한 줄씩 남긴다. 경기가 시작되면 로비를 닫는다.
 	준비 상태는 서버가 바꿔서 복제하는 PlayerState의 준비 값(성은님 파트 is_ready)을 읽고, 준비 버튼은 server_set_ready로 서버에 보낸다.
+  - 미션 물건 · 바닥 아이템 위에 위아래로 움직이는 화살표를 띄운다. (가까이 가면 진해지고, 내 층 것만, 내 화면에서만)
+	미션은 포스트잇에 나오는 것 중 지금 할 수 있는 것, 아이템은 맵에 놓인 것(사직서는 뺌). 다시 나온 아이템도 0.1초마다 찾아서 저절로 붙는다.
   - 소리: 로비(대기 시간) · 경기 중 배경음을 경기 단계에 맞춰 바꿔 틀고(앞 곡은 줄어들고 새 곡은 커짐), 결과 화면이 뜨면 결과 음악을 한 번 튼다.
 	내 인벤토리에 아이템이 들어올 때 · 내 분노 게이지가 오를 때(미션 성공) · 내가 스턴에 걸리거나 들고 있던 사직서를 잃을 때 효과음을 낸다.
 	모두 내 화면에서만 나는 2D 소리다. 배경음 에셋은 Sound Class를 SC_BGM으로 해 둬서 설정 창 배경음 슬라이더를, 효과음은 효과음 슬라이더를 따른다.
@@ -197,6 +199,27 @@ protected:
 	/** 미션 액터에 보이는 메시가 하나도 없을 때(범위만 있는 미션) 액터 위치에서 띄울 높이(cm) */
 	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|MissionMarker")
 	float MissionMarkerFallbackHeight = 120.f;
+
+	/** 바닥 아이템 위 화살표 위젯. BP_QuitHUD에서 WBP_HUD_ItemMarker(미션 화살표 WBP를 복사해서 색만 바꾼 것)를 넣는다.
+	 *  비워 두면 아이템 화살표는 안 띄운다. 미션 화살표와 같은 컴포넌트(QuitMissionMarkerComponent)를 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|ItemMarker")
+	TSubclassOf<UQuitMissionMarkerWidget> ItemMarkerWidgetClass;
+
+	/** 내 캐릭터가 이 거리(cm) 안이면 아이템 화살표가 진하게 보인다. 아이템은 작고 많아서 미션보다 가까이서 뜬다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|ItemMarker", meta = (ClampMin = "0.0"))
+	float ItemMarkerShowDistance = 450.f;
+
+	/** 이 거리(cm)부터 아이템 화살표를 숨긴다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|ItemMarker", meta = (ClampMin = "0.0"))
+	float ItemMarkerHideDistance = 700.f;
+
+	/** 아이템 맨 위에서 화살표 끝까지 띄울 높이(cm) */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|ItemMarker")
+	float ItemMarkerGap = 20.f;
+
+	/** 아이템 메시를 아직 불러오는 중일 때(메시가 안 보임) 액터 위치에서 띄울 높이(cm). 불러오면 메시 위로 옮겨 간다. */
+	UPROPERTY(EditDefaultsOnly, Category = "Quit|UI|ItemMarker")
+	float ItemMarkerFallbackHeight = 50.f;
 
 	/** 아이템 DA의 Icon이 비어 있을 때 인벤토리 칸에 대신 보여 줄 그림. BP_QuitHUD에서 Icon_Unknown을 넣는다.
 	 *  비워 두면 아이콘 없는 아이템을 주웠을 때 칸이 빈 것처럼 보인다. (들고 있는데 안 보이면 Q를 눌러야 하는지 모름) */
@@ -405,11 +428,16 @@ private:
 	/** 미션 물건 위 화살표: 미션마다 화살표를 붙이고, 지금 띄울지 알려 준다. (포스트잇 목록과 같은 규칙. 얼마나 진하게는 컴포넌트가 거리로 정함) */
 	void RefreshMissionMarkers();
 
-	/** 미션 액터의 화살표 컴포넌트. 없으면 이 컴퓨터에서만 보이는 화살표를 붙여서 돌려준다. (MissionMarkerWidgetClass가 비어 있으면 붙이지 않음) */
-	UQuitMissionMarkerComponent* FindOrAddMissionMarker(AMissionActor* Mission) const;
+	/** 바닥 아이템 위 화살표: 맵에 놓인 아이템마다 화살표를 붙이고, 지금 띄울지 알려 준다. (사직서는 뺌. 내 층 것만) */
+	void RefreshItemMarkers();
 
-	/** 화살표 끝이 올 자리: 미션 액터와 거기 붙은 소품의 보이는 메시를 다 감싸는 상자의 위쪽 가운데 + MissionMarkerGap */
-	FVector GetMissionMarkerLocation(AMissionActor* Mission) const;
+	/** Target 액터의 화살표 컴포넌트. 없으면 이 컴퓨터에서만 보이는 화살표를 붙여서 돌려준다. (WidgetClass가 비어 있으면 안 붙임)
+	 *  미션 · 아이템이 같이 쓴다. 다른 건 위젯(색)과 보이는 거리뿐이다. */
+	UQuitMissionMarkerComponent* FindOrAddMarker(AActor* Target, TSubclassOf<UQuitMissionMarkerWidget> WidgetClass, float ShowDistance, float HideDistance) const;
+
+	/** 화살표 끝이 올 자리: Target과 거기 붙은 액터(소품)의 보이는 메시를 다 감싸는 상자의 위쪽 가운데 + Gap.
+	 *  보이는 메시가 없으면(범위만 있는 미션, 메시를 아직 불러오는 아이템) 액터 위치에서 FallbackHeight만큼 위 */
+	FVector GetMarkerLocation(AActor* Target, float Gap, float FallbackHeight) const;
 
 	/** 경기 단계에 맞는 배경음을 고른다. 로비 = LobbyMusic, 경기 중 = MatchMusic, 끝남 = 끔 (결과 음악은 결과 화면이 뜰 때 따로) */
 	void RefreshMusic(EQTMatchPhase Phase);

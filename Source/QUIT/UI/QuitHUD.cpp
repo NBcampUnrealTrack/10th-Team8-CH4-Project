@@ -309,8 +309,9 @@ void AQuitHUD::RefreshFromGame()
 	// 머리 위 명찰은 "나"가 누군지 몰라도 된다. (내 명찰은 명찰 컴포넌트가 알아서 숨김) 그래서 내 PlayerState를 기다리기 전에 한다.
 	RefreshNameplates(GameState);
 
-	// 미션 물건 위 화살표도 "나"의 PlayerState 없이 된다. (내 층 · 내 캐릭터 위치만 본다)
+	// 미션 물건 위 화살표도 "나"의 PlayerState 없이 된다. (내 층 · 내 캐릭터 위치만 본다) 바닥 아이템 화살표도 같다.
 	RefreshMissionMarkers();
+	RefreshItemMarkers();
 
 	// 내 PlayerState는 클라이언트에서 조금 늦게 올 수 있다. 와야 "나"인지 알 수 있어서 그때까지 기다린다.
 	const APlayerController* PC = GetOwningPlayerController();
@@ -1223,11 +1224,14 @@ void AQuitHUD::RefreshMissionMarkers()
 			continue;
 		}
 
-		UQuitMissionMarkerComponent* Marker = FindOrAddMissionMarker(Mission);
+		UQuitMissionMarkerComponent* Marker = FindOrAddMarker(Mission, MissionMarkerWidgetClass, MissionMarkerShowDistance, MissionMarkerHideDistance);
 		if (!Marker)
 		{
 			continue;
 		}
+
+		// 자리는 매번 다시 잰다. 미션에 붙은 소품이 숨거나 나타나도 맞는 높이에 오게
+		Marker->SetWorldLocation(GetMarkerLocation(Mission, MissionMarkerGap, MissionMarkerFallbackHeight));
 
 		// 포스트잇에 나오는 미션만: 이름이 있고, 숨긴 번호가 아니고, 내가 있는 층 (층을 모르는 맵이면 층은 안 본다)
 		const bool bListed = !Mission->missionName.IsEmpty()
@@ -1244,45 +1248,89 @@ void AQuitHUD::RefreshMissionMarkers()
 	}
 }
 
-UQuitMissionMarkerComponent* AQuitHUD::FindOrAddMissionMarker(AMissionActor* Mission) const
+void AQuitHUD::RefreshItemMarkers()
+{
+	// BP_QuitHUD에 아이템 화살표 위젯을 안 넣었으면 아이템 화살표는 쓰지 않는다.
+	UWorld* World = GetWorld();
+	if (!World || !HUDWidget || !ItemMarkerWidgetClass)
+	{
+		return;
+	}
+
+	// 로비 · 결과 화면이 떠 있는 동안은 전부 숨긴다. (미션 화살표와 같은 이유)
+	const bool bHideAll = HUDWidget->IsLobbyShown() || HUDWidget->IsResultShown();
+
+	// 맵에 놓인 아이템을 매번 다시 돈다. 아이템은 주우면 액터가 없어지고 다시 나올 때 새 액터가 생겨서,
+	// "추가되는 순간"을 따로 잡지 않아도 다음 0.1초에 새 아이템에도 화살표가 붙는다. 주운 아이템의 화살표는 액터와 같이 없어진다.
+	for (TActorIterator<AItemPickup> It(World); It; ++It)
+	{
+		AItemPickup* Item = *It;
+		if (!IsValid(Item))
+		{
+			continue;
+		}
+
+		// 아이템 데이터가 아직 안 왔으면(다시 나온 아이템은 데이터가 조금 늦게 복제됨) 다음에 본다.
+		// 사직서(특수 아이템)는 빼고 화살표도 붙이지 않는다. 위치는 사직서 알림 · 로그가 따로 알려 주고, 서로 뺏는 물건이라 화살표까지 띄우면 너무 쉬워진다.
+		const UItemDefinition* Definition = Item->GetItemDefinition();
+		if (!Definition || Definition->GetCategory() == EItemCategory::Special)
+		{
+			continue;
+		}
+
+		UQuitMissionMarkerComponent* Marker = FindOrAddMarker(Item, ItemMarkerWidgetClass, ItemMarkerShowDistance, ItemMarkerHideDistance);
+		if (!Marker)
+		{
+			continue;
+		}
+
+		// 자리는 매번 다시 잰다. 아이템 메시는 게임 중에 불러와서(처음엔 안 보임) 불러온 뒤에 메시 위로 옮겨 가야 한다.
+		Marker->SetWorldLocation(GetMarkerLocation(Item, ItemMarkerGap, ItemMarkerFallbackHeight));
+
+		// 띄울 아이템: 맵에 보이고(숨긴 액터는 아직 못 줍는 것), 내가 있는 층 (층을 모르는 맵이면 층은 안 본다)
+		const bool bVisible = !Item->IsHidden();
+		const bool bOnMyFloor = (LastMyFloor == INDEX_NONE || GetFloorAt(Item->GetActorLocation()) == LastMyFloor);
+
+		// 바라봐서 외곽선이 켜진 아이템은 외곽선이 대신 알려 주니까 화살표를 숨긴다. (화살표가 물건을 가리지 않게)
+		const bool bAimed = OutlinedPickup.Get() == Item;
+
+		Marker->SetMarkerWanted(!bHideAll && bVisible && bOnMyFloor && !bAimed);
+	}
+}
+
+UQuitMissionMarkerComponent* AQuitHUD::FindOrAddMarker(AActor* Target, TSubclassOf<UQuitMissionMarkerWidget> WidgetClass, float ShowDistance, float HideDistance) const
 {
 	// 지난번에 붙였으면 그걸 쓴다.
-	if (UQuitMissionMarkerComponent* Existing = Mission->FindComponentByClass<UQuitMissionMarkerComponent>())
+	if (UQuitMissionMarkerComponent* Existing = Target->FindComponentByClass<UQuitMissionMarkerComponent>())
 	{
 		return Existing;
 	}
 
-	USceneComponent* Root = Mission->GetRootComponent();
-	if (!Root || !MissionMarkerWidgetClass)
+	USceneComponent* Root = Target->GetRootComponent();
+	if (!Root || !WidgetClass)
 	{
 		return nullptr;
 	}
 
-	// 붙이기 전에 자리를 잰다. (붙인 뒤에 재면 화살표 컴포넌트도 메시 종류라서 섞일 수 있다)
-	const FVector MarkerLocation = GetMissionMarkerLocation(Mission);
-
-	// 명찰과 같은 방법: 이 컴퓨터 화면에만 쓰는 컴포넌트라 복제하지 않고, 미션 BP(미션 파트)도 안 고친다.
-	// 화면 공간 · 크기 · 기준점(아래 가운데)은 화살표 컴포넌트 생성자가 정해 둔다. 여기서는 위젯 · 거리 · 위치만 넣는다.
-	UQuitMissionMarkerComponent* Marker = NewObject<UQuitMissionMarkerComponent>(Mission);
-	Marker->SetWidgetClass(MissionMarkerWidgetClass);
-	Marker->SetFadeDistances(MissionMarkerShowDistance, MissionMarkerHideDistance);
+	// 명찰과 같은 방법: 이 컴퓨터 화면에만 쓰는 컴포넌트라 복제하지 않고, 미션 · 아이템 BP(다른 파트)도 안 고친다.
+	// 화면 공간 · 크기 · 기준점(아래 가운데)은 화살표 컴포넌트 생성자가 정해 둔다. 여기서는 위젯 · 거리만 넣고, 자리는 부르는 쪽이 매번 넣는다.
+	UQuitMissionMarkerComponent* Marker = NewObject<UQuitMissionMarkerComponent>(Target);
+	Marker->SetWidgetClass(WidgetClass);
+	Marker->SetFadeDistances(ShowDistance, HideDistance);
 	Marker->SetupAttachment(Root);
 
 	// 게임 중에 만든 컴포넌트는 등록해야 동작한다. 등록하면 바로 시작(BeginPlay)하면서 화살표 위젯을 만든다.
 	Marker->RegisterComponent();
-
-	// 월드 위치로 넣으면 미션 액터 기준 상대 위치로 바꿔서 저장된다. (액터가 돌아가 있거나 크기가 달라도 맞는 자리)
-	Marker->SetWorldLocation(MarkerLocation);
 	return Marker;
 }
 
-FVector AQuitHUD::GetMissionMarkerLocation(AMissionActor* Mission) const
+FVector AQuitHUD::GetMarkerLocation(AActor* Target, float Gap, float FallbackHeight) const
 {
-	// 미션 액터 + 붙어 있는 액터(소품)의 메시. 외곽선이 그려지는 메시와 같은 범위다. (SetOutline 참고)
+	// Target + 붙어 있는 액터(소품)의 메시. 외곽선이 그려지는 메시와 같은 범위다. (SetOutline 참고)
 	// 미션 범위(구)는 메시가 아니라서 안 들어간다. 위젯 컴포넌트(명찰 · 화살표)는 메시 종류라서 빼고 잰다.
 	TArray<AActor*> Actors;
-	Mission->GetAttachedActors(Actors, true, true);
-	Actors.Add(Mission);
+	Target->GetAttachedActors(Actors, true, true);
+	Actors.Add(Target);
 
 	FBox Box(ForceInit);
 	for (AActor* Each : Actors)
@@ -1303,15 +1351,15 @@ FVector AQuitHUD::GetMissionMarkerLocation(AMissionActor* Mission) const
 		}
 	}
 
-	// 보이는 메시가 없으면(범위만 있는 미션) 액터 위치에서 정해 둔 높이만큼 위
+	// 보이는 메시가 없으면(범위만 있는 미션, 메시를 아직 불러오는 아이템) 액터 위치에서 정해 둔 높이만큼 위
 	if (!Box.IsValid)
 	{
-		return Mission->GetActorLocation() + FVector(0.f, 0.f, MissionMarkerFallbackHeight);
+		return Target->GetActorLocation() + FVector(0.f, 0.f, FallbackHeight);
 	}
 
 	// 상자 위쪽 가운데에서 조금 더 위. 화살표 끝이 여기에 온다.
 	const FVector Center = Box.GetCenter();
-	return FVector(Center.X, Center.Y, Box.Max.Z + MissionMarkerGap);
+	return FVector(Center.X, Center.Y, Box.Max.Z + Gap);
 }
 
 void AQuitHUD::RefreshInventory(const AQTPlayerState* MyPlayerState)

@@ -58,6 +58,7 @@ class AQuitHUD;
  *   준비 · 나가기 버튼은 OnLobbyReadyClicked · OnLobbyLeaveClicked로 알린다. 들어옴 · 나감 · 준비 소식은 AddLobbyNotice로 한 줄씩 붙인다.
  * - 분노 게이지 순위 칸은 평소엔 숨겨 두고(WBP에서 Visibility Collapsed) Tab으로 켜고 끈다.
  *   (ToggleRanking · ShowRanking · HideRanking. 키는 HUD 매니저가 받는다)
+ *   포스트잇 "오늘의 할 일"도 같이 펴고 접는다. 평소엔 순위 칸 숨김 + 포스트잇 접힘(머리줄만), Tab을 누르면 둘 다 펼쳐진다.
  * - Esc 메뉴를 열고 닫는다(OpenMenu · CloseMenu. 키는 HUD 매니저가 받는다). 화면 전체를 덮고 모든 칸보다 위에 뜬다.
  *   게임은 멈추지 않고, 떠 있는 동안 키보드 · 마우스는 메뉴만 받는다. 결과 화면 · 로비 · 메신저가 떠 있으면 열지 않는다.
  *   메뉴가 떠 있는 동안 밑의 창(엘리베이터 등)이 열리고 닫혀도 입력 모드는 그대로 두고, 메뉴를 닫을 때 밑에 떠 있는 창에 맞게 돌려놓는다.
@@ -109,16 +110,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void SetRanking(const TArray<FQuitRankingEntry>& Entries);
 
-	/** 분노 게이지 순위 칸을 켜고 끈다. (Tab) 켜졌으면 true를 돌려준다. 순위 값이 하나도 없으면 켜지지 않는다. */
+	/** Tab: 순위 칸 + 포스트잇을 같이 펴고 접는다. 펼쳤으면 true를 돌려준다. (순위 값이 하나도 없으면 순위 칸은 안 뜨고 포스트잇만 펴진다) */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	bool ToggleRanking();
 
-	/** 분노 게이지 순위 칸을 보인다. 클릭은 막지 않는다.
-	 *  순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판을 띄우지 않는다. */
+	/** 분노 게이지 순위 칸을 보이고 포스트잇을 편다. 클릭은 막지 않는다.
+	 *  순위 값이 하나도 없으면(테스트 맵에서 아직 안 넣었을 때) 빈 판은 띄우지 않는다. 값이 들어오면 그때 뜬다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void ShowRanking();
 
-	/** 분노 게이지 순위 칸을 숨긴다. 자리도 차지하지 않는다. */
+	/** 분노 게이지 순위 칸을 숨기고(자리도 차지하지 않음) 포스트잇을 접는다. */
 	UFUNCTION(BlueprintCallable, Category = "Quit|UI")
 	void HideRanking();
 
@@ -590,4 +591,8 @@ private:
 
 	/** 순위 값이 하나라도 들어왔는지. 없으면 Tab을 눌러도 빈 판을 띄우지 않는다. */
 	bool bHasRankingEntries = false;
+
+	/** Tab으로 펼친 상태인지 (순위 칸 + 포스트잇). 순위 칸이 실제로 떠 있는지와 따로 기억한다.
+	 *  순위 값이 없어서 순위 칸이 못 뜬 테스트 맵에서도 포스트잇은 Tab으로 펴고 접을 수 있게 */
+	bool bTabInfoShown = false;
 };
