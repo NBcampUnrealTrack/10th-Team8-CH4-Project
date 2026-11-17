@@ -524,7 +524,11 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 		Entry.bQuit = PlayerResult.quit_success || (bSomeoneQuit && PlayerResult.player_id == Result.winner_player_id);
 		Entry.Anger = PlayerResult.anger_gauge;
 
-		// 미션 · 몸통 박치기 · 잔소리 횟수는 아직 세는 곳이 없어서 기본값 -1 그대로 둔다. → 결과 화면에 "-"로 보인다.
+		// 서버에서 확정한 결과 통계를 UI 결과 행에 복사한다.
+		Entry.MissionCount = PlayerResult.missions_completed;
+		Entry.BodySlamCount = PlayerResult.body_slam_hits;
+		Entry.NagCount = PlayerResult.boss_stuns_received;
+
 		Info.Entries.Add(Entry);
 	}
 
@@ -538,6 +542,7 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 		UGameplayStatics::PlaySound2D(this, ResultMusic);
 	}
 }
+
 
 void AQuitHUD::RefreshMusic(EQTMatchPhase Phase)
 {

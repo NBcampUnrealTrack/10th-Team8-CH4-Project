@@ -967,13 +967,17 @@ bool AQTGameMode::report_player_on_exit(APlayerController* in_player_controller)
 
 	for (const FQTPlayerResult& player_result : result.rankings)
 	{
-		UE_LOG(LogTemp, Log,
-			TEXT("!! 최종 순위: %d등 / PlayerId: %d / 퇴사 성공: %s / 게이지: %d"),
+		UE_LOG(LogTemp, Log, TEXT("!! 최종 순위: %d등 / PlayerId: %d / 퇴사 성공: %s / 게이지: %d / 미션: %d / 몸통박치기: %d/%d / 부장 피격 스턴: %d"),
 			player_result.rank,
 			player_result.player_id,
 			player_result.quit_success ? TEXT("O") : TEXT("X"),
-			player_result.anger_gauge);
+			player_result.anger_gauge,
+			player_result.missions_completed,
+			player_result.body_slam_hits,
+			player_result.body_slam_attempts,
+			player_result.boss_stuns_received);
 	}
+
 
 	return true;
 }
@@ -1138,11 +1142,16 @@ void AQTGameMode::check_match_timer()
 
 	for (const FQTPlayerResult& player_result : result.rankings)
 	{
-		UE_LOG(LogTemp, Log, TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d"),
+		UE_LOG(LogTemp, Log, TEXT("!! 순위: %d등 / PlayerId: %d / 게이지: %d / 미션: %d / 몸통박치기: %d/%d / 부장 피격 스턴: %d"),
 			player_result.rank,
 			player_result.player_id,
-			player_result.anger_gauge);
+			player_result.anger_gauge,
+			player_result.missions_completed,
+			player_result.body_slam_hits,
+			player_result.body_slam_attempts,
+			player_result.boss_stuns_received);
 	}
+
 }
 
 /** 시간 종료로 인한 실패 **/
