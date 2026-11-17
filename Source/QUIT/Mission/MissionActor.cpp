@@ -686,6 +686,9 @@ void AMissionActor::completeMission()//	미션 완료 함수
 
 		UE_LOG(LogTemp, Log, TEXT("미션 완료!"));
 
+		// 결과창 통계: 미션 완료 횟수 1 증가
+		playerState->auth_record_mission_completed();
+
 		/**미션 보상 받기 전 분노 게이지*/
 		const int32 beforeGauge = playerState->get_anger_gauge();
 
