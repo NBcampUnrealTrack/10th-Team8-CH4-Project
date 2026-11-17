@@ -2,6 +2,9 @@
 #include "UI/QuitMainMenuWidget.h"
 #include "UI/QuitNicknameSubsystem.h"        // 맵이 바뀌어도 닉네임이 남게
 #include "FrameWork/QTGameInstance.h"         // 성은님 GameInstance 닉네임도 같은 값으로 맞추려고 (성은님 파트)
+
+#include "Engine/World.h"
+
 #include "Engine/GameInstance.h"
 #include "Components/Button.h"
 #include "Components/EditableTextBox.h"
@@ -110,7 +113,65 @@ void UQuitMainMenuWidget::HostGame()
 	// listen = 이 컴퓨터가 서버(방장)가 되어 다른 사람의 접속을 받는다.
 	// Name = 내 닉네임. 엔진이 받아서 내 PlayerState 이름으로 넣는다.
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, GameLevel, true, FString::Printf(TEXT("listen?Name=%s"), *Nickname));
+
+
+	// GameInstance에도 같은 닉네임을 넣는다. 방장은 GameMode가, 참가자는 PlayerState가 이 값을 서버에 보낸다.
+	UQTGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance<UQTGameInstance>() : nullptr;
+	if (!IsValid(GameInstance))
+	{
+		ShowMessage(FText::FromString(TEXT("인스턴스를 찾지 못했습니다.")));
+		return;
+	}
+
+	// 메뉴에 입력한 이름을 PlayerState에 제출할 GameInstance에도 저장한다.
+	GameInstance->set_nickname(Nickname);
+
+	// true는 이동 요청을 시작했다는 뜻이며, 방 생성 완료를 뜻하지 않는다.
+	if (!GameInstance->host_room())
+	{
+		ShowMessage(FText::FromString(TEXT("이미 방에 들어가는 중이거나 방을 만들 수 없습니다.")));
+		return;
+	}
+
+	SaveLastInput(Nickname, IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString());
+	RememberNickname(Nickname);
+	ShowMessage(HostingMessage);
 }
+
+// void UQuitMainMenuWidget::JoinGame()
+// {
+//	const FString Nickname = GetValidNickname();
+//	if (Nickname.IsEmpty())
+//	{
+//		return;
+//	}
+
+//	const FString Ip = IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString();
+//	if (Ip.IsEmpty())
+//	{
+//		ShowMessage(EmptyIpMessage);
+//		return;
+//	}
+//	if (HasForbiddenChar(Ip, MainMenuIpForbidden))
+//	{
+//		ShowMessage(BadIpMessage);
+//		return;
+//	}
+
+//	APlayerController* PC = GetOwningPlayer();
+//	if (!PC)
+//	{
+//		return;
+//	}
+
+//	SaveLastInput(Nickname, Ip);
+//	RememberNickname(Nickname);
+//	ShowMessage(FText::Format(JoiningMessage, FText::FromString(Ip)));
+
+//	// 방장 컴퓨터로 접속한다. 주소 뒤 ?Name= 이 내 닉네임 (방장 쪽 엔진이 받아서 내 PlayerState 이름으로 넣음)
+//	// IP가 틀리면 한참(접속 제한 시간) 기다린 뒤 기본 맵으로 돌아온다.
+//	PC->ClientTravel(FString::Printf(TEXT("%s?Name=%s"), *Ip, *Nickname), ETravelType::TRAVEL_Absolute);
+// }
 
 void UQuitMainMenuWidget::JoinGame()
 {
@@ -132,20 +193,28 @@ void UQuitMainMenuWidget::JoinGame()
 		return;
 	}
 
-	APlayerController* PC = GetOwningPlayer();
-	if (!PC)
+	UQTGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance<UQTGameInstance>() : nullptr;
+	if (!IsValid(GameInstance))
 	{
+		ShowMessage(FText::FromString(TEXT("인스턴스를 찾지 못했습니다.")));
+		return;
+	}
+
+	GameInstance->set_nickname(Nickname);
+
+	// 이 함수 안에서 IP 검사와 ClientTravel을 한 번만 수행한다.
+	if (!GameInstance->join_room_by_ip(Ip))
+	{
+		ShowMessage(FText::FromString(TEXT("IP 형식이 올바르지 않거나 이미 방에 들어가는 중입니다.")));
 		return;
 	}
 
 	SaveLastInput(Nickname, Ip);
 	RememberNickname(Nickname);
 	ShowMessage(FText::Format(JoiningMessage, FText::FromString(Ip)));
-
-	// 방장 컴퓨터로 접속한다. 주소 뒤 ?Name= 이 내 닉네임 (방장 쪽 엔진이 받아서 내 PlayerState 이름으로 넣음)
-	// IP가 틀리면 한참(접속 제한 시간) 기다린 뒤 기본 맵으로 돌아온다.
-	PC->ClientTravel(FString::Printf(TEXT("%s?Name=%s"), *Ip, *Nickname), ETravelType::TRAVEL_Absolute);
 }
+
+
 
 void UQuitMainMenuWidget::QuitGame()
 {

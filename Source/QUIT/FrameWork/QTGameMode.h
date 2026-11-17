@@ -38,6 +38,11 @@ struct FQTReconnectProgress
 	bool quit_ready = false;
 	double quit_ready_time = -1.0;
 	FString player_name;
+
+	int32 missions_completed = 0;
+	int32 body_slam_attempts = 0;
+	int32 body_slam_hits = 0;
+	int32 boss_stuns_received = 0;
 };
 
 /** 서버용. 플레이어 매치 **/

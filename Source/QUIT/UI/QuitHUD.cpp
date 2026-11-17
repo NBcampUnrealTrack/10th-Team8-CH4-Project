@@ -524,7 +524,11 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 		Entry.bQuit = PlayerResult.quit_success || (bSomeoneQuit && PlayerResult.player_id == Result.winner_player_id);
 		Entry.Anger = PlayerResult.anger_gauge;
 
-		// 미션 · 몸통 박치기 · 잔소리 횟수는 아직 세는 곳이 없어서 기본값 -1 그대로 둔다. → 결과 화면에 "-"로 보인다.
+		// 서버에서 확정한 결과 통계를 UI 결과 행에 복사한다.
+		Entry.MissionCount = PlayerResult.missions_completed;
+		Entry.BodySlamCount = PlayerResult.body_slam_hits;
+		Entry.NagCount = PlayerResult.boss_stuns_received;
+
 		Info.Entries.Add(Entry);
 	}
 
@@ -538,6 +542,7 @@ void AQuitHUD::ShowMatchResult(const AQTGameState* GameState, const FQTMatchResu
 		UGameplayStatics::PlaySound2D(this, ResultMusic);
 	}
 }
+
 
 void AQuitHUD::RefreshMusic(EQTMatchPhase Phase)
 {
@@ -659,20 +664,41 @@ void AQuitHUD::PlayFailSound()
 	PlayFeedbackSound(FailSound);
 }
 
+//void AQuitHUD::HandleResultLeaveClicked()
+//{
+//	// 경기가 진짜 끝났을 때만 메뉴로 간다. (테스트 맵에서 Enter로 띄운 미리보기 결과는 경기 중이라 아무것도 안 함)
+//	const UWorld* World = GetWorld();
+//	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+//	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Ended || MainMenuLevel.IsNull())
+//	{
+//		return;
+//	}
+
+//	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
+//	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+//	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
+//}
+
 void AQuitHUD::HandleResultLeaveClicked()
 {
-	// 경기가 진짜 끝났을 때만 메뉴로 간다. (테스트 맵에서 Enter로 띄운 미리보기 결과는 경기 중이라 아무것도 안 함)
-	const UWorld* World = GetWorld();
+	UWorld* World = GetWorld();
 	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
 	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Ended || MainMenuLevel.IsNull())
 	{
 		return;
 	}
 
-	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
-	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	UQTGameInstance* GameInstance = World->GetGameInstance<UQTGameInstance>();
+	if (IsValid(GameInstance))
+	{
+		GameInstance->clear_room_entry_request();
+	}
+
+	// 기존 Result 나가기 동작은 유지한다.
+	// 클라이언트는 방에서 나가고, 방장이 누르면 리슨 서버 월드를 떠난다.
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
+
 
 FText AQuitHUD::MakeRoomName(const AQTGameState* GameState) const
 {
