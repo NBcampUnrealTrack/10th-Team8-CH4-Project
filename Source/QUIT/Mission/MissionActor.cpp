@@ -678,8 +678,9 @@ void AMissionActor::completeMission()//	미션 완료 함수
 	//	미션 완료 처리
 		isMissionStarted = false;
 
-		// 서버 로컬 화면에서도 Mash 종료 상태 반영
-		if (missionType == EMissionType::Mash)
+		// 서버 로컬 화면에서도 Hold/Mash 취소 상태 반영
+		if (missionType == EMissionType::Mash ||
+			missionType == EMissionType::Hold)
 		{
 			onRepMissionStarted();
 		}
@@ -829,6 +830,12 @@ void AMissionActor::cancelMission(APlayerState* playerState)
 
 	/** 미션 상태 초기화 */
 	isMissionStarted = false;
+
+	// Hold 취소 시 수행자에게 UI 초기화 요청
+	if (missionType == EMissionType::Hold)
+	{
+		clientResetHoldProgress();
+	}
 
 	// 서버 로컬 화면에서도 Mash 취소 상태 반영
 	if (missionType == EMissionType::Mash)
@@ -1393,44 +1400,54 @@ void AMissionActor::onInteractionEndOverlap(
 	}
 
 
-/** 미션 시작 상태가 변경됐을 때 UI 갱신 */
-void AMissionActor::onRepMissionStarted()
-{
-	UE_LOG(LogTemp, Warning,
-		TEXT("미션 시작 상태: %s"),
-		isMissionStarted ? TEXT("true") : TEXT("false"));
-
-	// Mash 미션이 종료됐을 때만 초기화
-	if (missionType != EMissionType::Mash ||
-		isMissionStarted)
+	/** 미션 시작 상태가 변경됐을 때 UI 갱신 */
+	void AMissionActor::onRepMissionStarted()
 	{
-		return;
+		UE_LOG(LogTemp, Warning,
+			TEXT("미션 시작 상태: %s"),
+			isMissionStarted ? TEXT("true") : TEXT("false"));
+
+		// Hold 또는 Mash 미션이 종료됐을 때만 UI 초기화
+		if ((missionType != EMissionType::Hold &&
+			missionType != EMissionType::Mash) ||
+			isMissionStarted)
+		{
+			return;
+		}
+
+		APlayerController* playerController =
+			GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+		AQUITCharacter* character = IsValid(playerController)
+			? Cast<AQUITCharacter>(playerController->GetPawn())
+			: nullptr;
+
+		// 내 캐릭터가 미션 범위 안에 있는지 확인
+		if (!IsValid(character) ||
+			!IsValid(interactionSphere) ||
+			!interactionSphere->IsOverlappingActor(character))
+		{
+			return;
+		}
+
+		if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
+		{
+			// Hold 미션 취소 시 진행률 초기화
+			if (missionType == EMissionType::Hold)
+			{
+				hudWidget->SetInteractHoldProgress(0.0f);
+			}
+
+			// Mash 미션 취소 시 진행도 초기화
+			else if (missionType == EMissionType::Mash)
+			{
+				hudWidget->SetInteractMashProgress(
+					0,
+					mashRequiredCount
+				);
+			}
+		}
 	}
-
-	APlayerController* playerController =
-		GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-
-	AQUITCharacter* character = IsValid(playerController)
-		? Cast<AQUITCharacter>(playerController->GetPawn())
-		: nullptr;
-
-	// 내 캐릭터가 이 미션 범위에 있는지 확인
-	if (!IsValid(character) ||
-		!IsValid(interactionSphere) ||
-		!interactionSphere->IsOverlappingActor(character))
-	{
-		return;
-	}
-
-	// 연타 진행도 초기화
-	if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
-	{
-		hudWidget->SetInteractMashProgress(
-			0,
-			mashRequiredCount
-		);
-	}
-}
 
 void AMissionActor::onRepMashPressCount()
 {
@@ -1711,4 +1728,16 @@ void AMissionActor::updateCooldownPromptUI()
 		missionName,
 		FText::GetEmpty()
 	);
+}
+
+/** Hold 미션 취소 시 수행자의 HUD 진행도를 초기화 */
+void AMissionActor::clientResetHoldProgress_Implementation()
+{
+	if (UQuitHUDWidget* hudWidget = getLocalHUDWidget())
+	{
+		hudWidget->SetInteractHoldProgress(0.0f);
+
+		UE_LOG(LogTemp, Warning,
+			TEXT("[Hold] 클라이언트 UI 진행도 초기화 실행"));
+	}
 }
