@@ -257,6 +257,10 @@ public:
 		const FText& lockedHint
 	);
 
+	/** Hold 미션 취소 시 수행자의 HUD 진행도를 초기화 */
+	UFUNCTION(Client, Reliable)
+	void clientResetHoldProgress();
+
 protected:
 	/** 미션 수행자의 화면에 메신저 UI를 열기 */
 	UFUNCTION(Client, Reliable)
