@@ -349,6 +349,13 @@ void UQTGameInstance::handle_network_failure(UWorld* in_world, UNetDriver* in_ne
 		static_cast<void*>(in_net_driver),
 		room_entry_requested ? 1 : 0);
 
+	if (in_failure_type == ENetworkFailure::ConnectionTimeout)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("!! [방진단][JOIN TIMEOUT] 서버 응답 제한 시간 초과"));
+	}
+
+
 	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
 	if (in_world && in_world != GetWorld())
 	{

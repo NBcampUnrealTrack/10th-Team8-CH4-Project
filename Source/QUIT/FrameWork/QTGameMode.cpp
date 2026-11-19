@@ -19,6 +19,57 @@ AQTGameMode::AQTGameMode()
 	PlayerStateClass = AQTPlayerState::StaticClass();
 }
 
+
+void AQTGameMode::PreLogin(
+	const FString& Options,
+	const FString& Address,
+	const FUniqueNetIdRepl& UniqueId,
+	FString& ErrorMessage
+)
+{
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER PRELOGIN 01] 로그인 요청 도착 / Map: %s / Address: %s / 현재 인원: %d / 매치 상태: %d / 최소 시작 인원: %d"),
+		GetWorld() ? *GetWorld()->GetMapName() : TEXT("None"),
+		*Address,
+		IsValid(qt_game_state) ? qt_game_state->PlayerArray.Num() : INDEX_NONE,
+		IsValid(qt_game_state)
+			? static_cast<int32>(qt_game_state->get_match_phase())
+			: INDEX_NONE,
+		min_players_to_start);
+
+	// 기존 엔진/상위 GameMode의 로그인 판정은 그대로 실행한다.
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER PRELOGIN 02] 기존 로그인 판정 / 결과: %s / 사유: %s / 현재 인원: %d / 매치 상태: %d"),
+		ErrorMessage.IsEmpty() ? TEXT("통과") : TEXT("거부"),
+		ErrorMessage.IsEmpty() ? TEXT("없음") : *ErrorMessage,
+		IsValid(qt_game_state) ? qt_game_state->PlayerArray.Num() : INDEX_NONE,
+		IsValid(qt_game_state)
+			? static_cast<int32>(qt_game_state->get_match_phase())
+			: INDEX_NONE);
+
+	if (IsValid(qt_game_state))
+	{
+		if (qt_game_state->get_match_phase() == EQTMatchPhase::Playing)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [방진단][SERVER STATUS] 게임 진행 중인 방 / 현재 인원: %d"),
+				qt_game_state->PlayerArray.Num());
+		}
+		else if (qt_game_state->get_match_phase() == EQTMatchPhase::Ended)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [방진단][SERVER STATUS] 종료된 매치 상태의 방 / 현재 인원: %d"),
+				qt_game_state->PlayerArray.Num());
+		}
+	}
+}
+
+
+
 void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	UE_LOG(LogTemp, Warning,
