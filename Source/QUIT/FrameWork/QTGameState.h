@@ -138,7 +138,7 @@ public:
 	void notify_anger_gauge_changed(AQTPlayerState* in_player, int32 in_gauge);
 
 	/** PlayerState의 최초 퇴사 가능 상태 노티 **/
-	void notify_quit_ready(AQTPlayerState* in_player); 7777
+	void notify_quit_ready(AQTPlayerState* in_player);
 
 protected:
 	/** 서버/클라에서 매치 상태 변경을 알리고, 결과 준비 여부 **/

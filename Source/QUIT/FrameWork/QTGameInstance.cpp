@@ -261,7 +261,6 @@ bool UQTGameInstance::host_room()
 	return true;
 }
 
-
 bool UQTGameInstance::join_room_by_ip(const FString& in_address)
 {
 	UWorld* world = GetWorld();
@@ -314,7 +313,6 @@ bool UQTGameInstance::join_room_by_ip(const FString& in_address)
 
 	return true;
 }
-
 
 bool UQTGameInstance::is_in_room() const
 {
@@ -376,24 +374,6 @@ void UQTGameInstance::handle_travel_failure(UWorld* in_world, ETravelFailure::Ty
 		*GetNameSafe(GetWorld()),
 		room_entry_requested ? 1 : 0);
 
-	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
-	if (in_world && in_world != GetWorld())
-	{
-		return;
-	}
-
-	if (!room_entry_requested)
-	{
-		return;
-	}
-
-	UE_LOG(LogTemp, Warning, TEXT("!! 방 이동 실패: %s"), *in_error_string);
-	clear_room_entry_request();
-}
-
-
-void UQTGameInstance::handle_travel_failure(UWorld* in_world, ETravelFailure::Type in_failure_type, const FString& in_error_string)
-{
 	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
 	if (in_world && in_world != GetWorld())
 	{
