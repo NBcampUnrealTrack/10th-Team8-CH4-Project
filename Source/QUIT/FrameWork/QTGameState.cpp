@@ -35,7 +35,7 @@ void AQTGameState::auth_set_match_phase(EQTMatchPhase in_phase)
 	on_rep_match_phase();
 }
 
-/** 서버 전용. 시작·종료 서버 시각을 설정함 **/
+/** 서버 전용. 시작/종료 서버 시각을 설정함 **/
 void AQTGameState::auth_set_match_times(
 	double in_start_server_time,
 	double in_end_server_time
@@ -89,7 +89,7 @@ EQTMatchPhase AQTGameState::get_match_phase() const
 
 double AQTGameState::get_remaining_time() const
 {
-	/** 시작 전·종료 후 또는 유효한 종료 시각이 없으면 남은 시간은 0이다 **/
+	/** 시작 전/종료 후 또는 유효한 종료 시각이 없으면 남은 시간은 0이다 **/
 	if (match_phase != EQTMatchPhase::Playing
 		|| match_end_server_time < 0.0)
 	{
@@ -178,7 +178,7 @@ void AQTGameState::on_rep_letter_holder()
 	cached_letter_holder = letter_holder;
 	on_letter_holder_changed.Broadcast(old_holder, letter_holder);
 
-	/** 서버 변경·클라이언트 복제에서 같은 보유자 PlayerId를 받았는지 확인함 **/
+	/** 서버 변경/클라이언트 복제에서 같은 보유자 PlayerId를 받았는지 확인함 **/
 	UE_LOG(
 		LogTemp,
 		Log,

@@ -70,6 +70,16 @@ void UQuitMainMenuWidget::NativeConstruct()
 	LoadLastInput();
 	ShowMessage(FText::GetEmpty());
 
+	// 실패 후 메뉴가 다시 생성되면 버튼을 다시 사용할 수 있다.
+	if (HostButton)
+	{
+		HostButton->SetIsEnabled(true);
+	}
+	if (JoinButton)
+	{
+		JoinButton->SetIsEnabled(true);
+	}
+
 	// 화면이 켜질 때 부드럽게 밝아진다.
 	PlayMotion(this, 0.4f, 0.f, 1.f, FVector2D::ZeroVector, 0.f);
 
@@ -94,84 +104,71 @@ void UQuitMainMenuWidget::NativeConstruct()
 
 void UQuitMainMenuWidget::HostGame()
 {
+	UWorld* World = GetWorld();
+	UE_LOG(LogTemp, Log, TEXT("!! 메뉴 방 만들기 진입. Map: %s / NetMode: %d"),
+		*GetNameSafe(World), World ? static_cast<int32>(World->GetNetMode()) : INDEX_NONE);
+
 	const FString Nickname = GetValidNickname();
 	if (Nickname.IsEmpty())
 	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 메뉴 방 만들기 중단: 닉네임이 유효하지 않습니다."));
 		return;
 	}
 
 	if (GameLevel.IsNull())
 	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 메뉴 방 만들기 중단: WBP_MainMenu의 GameLevel이 비어 있습니다."));
 		ShowMessage(FText::FromString(TEXT("열 게임 맵이 비어 있어요 (WBP_MainMenu의 Game Level)")));
 		return;
 	}
 
-	SaveLastInput(Nickname, IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString());
-	RememberNickname(Nickname);
-	ShowMessage(HostingMessage);
-
-	// listen = 이 컴퓨터가 서버(방장)가 되어 다른 사람의 접속을 받는다.
-	// Name = 내 닉네임. 엔진이 받아서 내 PlayerState 이름으로 넣는다.
-	UGameplayStatics::OpenLevelBySoftObjectPtr(this, GameLevel, true, FString::Printf(TEXT("listen?Name=%s"), *Nickname));
-
-
-	// GameInstance에도 같은 닉네임을 넣는다. 방장은 GameMode가, 참가자는 PlayerState가 이 값을 서버에 보낸다.
-	UQTGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance<UQTGameInstance>() : nullptr;
+	UQTGameInstance* GameInstance = World ? World->GetGameInstance<UQTGameInstance>() : nullptr;
 	if (!IsValid(GameInstance))
 	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 메뉴 방 만들기 중단: QTGameInstance를 찾지 못했습니다."));
 		ShowMessage(FText::FromString(TEXT("인스턴스를 찾지 못했습니다.")));
 		return;
 	}
 
-	// 메뉴에 입력한 이름을 PlayerState에 제출할 GameInstance에도 저장한다.
-	GameInstance->set_nickname(Nickname);
+	// 닉네임과 마지막 입력은 맵 이동 요청 전에 저장한다.
+	const FString Ip = IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString();
+	SaveLastInput(Nickname, Ip);
+	RememberNickname(Nickname);
+	ShowMessage(HostingMessage);
 
-	// true는 이동 요청을 시작했다는 뜻이며, 방 생성 완료를 뜻하지 않는다.
+	// 진행 중 다른 이동 버튼을 누르지 못하게 한다. 최종 중복 방어는 GameInstance가 맡는다.
+	if (HostButton)
+	{
+		HostButton->SetIsEnabled(false);
+	}
+	if (JoinButton)
+	{
+		JoinButton->SetIsEnabled(false);
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("!! 메뉴 방 만들기 요청: QTGameInstance::host_room() / 이름: %s"), *Nickname);
+
+	// 맵 이동은 host_room() 한 곳에서만 한다. 여기서 OpenLevel을 또 호출하지 않는다.
 	if (!GameInstance->host_room())
 	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 메뉴 방 만들기 요청 거부: host_room()이 false를 반환했습니다."));
+
+		if (HostButton)
+		{
+			HostButton->SetIsEnabled(true);
+		}
+		if (JoinButton)
+		{
+			JoinButton->SetIsEnabled(true);
+		}
+
 		ShowMessage(FText::FromString(TEXT("이미 방에 들어가는 중이거나 방을 만들 수 없습니다.")));
 		return;
 	}
 
-	SaveLastInput(Nickname, IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString());
-	RememberNickname(Nickname);
-	ShowMessage(HostingMessage);
+	// host_room()의 true는 이동 요청을 시작했다는 뜻이지, 서버 생성 완료 확정은 아니다.
+	// 이후 성공 여부는 방장 로그의 IpNetDriver listening on port 7777로 확인한다.
 }
-
-// void UQuitMainMenuWidget::JoinGame()
-// {
-//	const FString Nickname = GetValidNickname();
-//	if (Nickname.IsEmpty())
-//	{
-//		return;
-//	}
-
-//	const FString Ip = IpBox ? IpBox->GetText().ToString().TrimStartAndEnd() : FString();
-//	if (Ip.IsEmpty())
-//	{
-//		ShowMessage(EmptyIpMessage);
-//		return;
-//	}
-//	if (HasForbiddenChar(Ip, MainMenuIpForbidden))
-//	{
-//		ShowMessage(BadIpMessage);
-//		return;
-//	}
-
-//	APlayerController* PC = GetOwningPlayer();
-//	if (!PC)
-//	{
-//		return;
-//	}
-
-//	SaveLastInput(Nickname, Ip);
-//	RememberNickname(Nickname);
-//	ShowMessage(FText::Format(JoiningMessage, FText::FromString(Ip)));
-
-//	// 방장 컴퓨터로 접속한다. 주소 뒤 ?Name= 이 내 닉네임 (방장 쪽 엔진이 받아서 내 PlayerState 이름으로 넣음)
-//	// IP가 틀리면 한참(접속 제한 시간) 기다린 뒤 기본 맵으로 돌아온다.
-//	PC->ClientTravel(FString::Printf(TEXT("%s?Name=%s"), *Ip, *Nickname), ETravelType::TRAVEL_Absolute);
-// }
 
 void UQuitMainMenuWidget::JoinGame()
 {
@@ -200,11 +197,15 @@ void UQuitMainMenuWidget::JoinGame()
 		return;
 	}
 
+	UE_LOG(LogTemp, Log, TEXT("!! 메뉴 방 참가 진입. Map: %s / NetMode: %d / 주소: %s"),
+		*GetNameSafe(GetWorld()), GetWorld() ? static_cast<int32>(GetWorld()->GetNetMode()) : INDEX_NONE, *Ip);
+
 	GameInstance->set_nickname(Nickname);
 
 	// 이 함수 안에서 IP 검사와 ClientTravel을 한 번만 수행한다.
 	if (!GameInstance->join_room_by_ip(Ip))
 	{
+		UE_LOG(LogTemp, Warning, TEXT("!! 메뉴 방 참가 요청 거부: join_room_by_ip()가 false를 반환했습니다."));
 		ShowMessage(FText::FromString(TEXT("IP 형식이 올바르지 않거나 이미 방에 들어가는 중입니다.")));
 		return;
 	}
@@ -212,9 +213,19 @@ void UQuitMainMenuWidget::JoinGame()
 	SaveLastInput(Nickname, Ip);
 	RememberNickname(Nickname);
 	ShowMessage(FText::Format(JoiningMessage, FText::FromString(Ip)));
+
+	// 접속 대기 중 방 만들기와 참가를 모두 막는다.
+	if (HostButton)
+	{
+		HostButton->SetIsEnabled(false);
+	}
+	if (JoinButton)
+	{
+		JoinButton->SetIsEnabled(false);
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("!! 메뉴 방 참가 이동 요청 완료: %s / 실제 접속 성공은 아직 확인 전"), *Ip);
 }
-
-
 
 void UQuitMainMenuWidget::QuitGame()
 {

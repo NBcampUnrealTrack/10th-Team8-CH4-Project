@@ -222,6 +222,15 @@ bool UQTGameInstance::host_room()
 	UWorld* world = GetWorld();
 	APlayerController* local_controller = GetFirstLocalPlayerController(world);
 
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][HOST 01] 요청 진입 / World: %s / Map: %s / NetMode: %d / PC: %s / Local: %d / 요청중: %d"),
+		*GetNameSafe(world),
+		world ? *world->GetMapName() : TEXT("None"),
+		world ? static_cast<int32>(world->GetNetMode()) : INDEX_NONE,
+		*GetNameSafe(local_controller),
+		IsValid(local_controller) && local_controller->IsLocalController() ? 1 : 0,
+		room_entry_requested ? 1 : 0);
+
 	if (!IsValid(world) || !IsValid(local_controller) || !local_controller->IsLocalController() || world->GetNetMode() != NM_Standalone)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("!! 방 만들기 거부: 단독 실행 중인 로컬 메뉴에서만 시작할 수 있습니다."));
@@ -239,15 +248,34 @@ bool UQTGameInstance::host_room()
 	room_entry_requested = true;
 
 	UE_LOG(LogTemp, Log, TEXT("!! 리슨 서버 열기 요청: /Game/Level/MainMap?listen"));
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][HOST 02] OpenLevel 호출 직전 / Target: /Game/Level/MainMap?listen / 요청중: %d"),
+		room_entry_requested ? 1 : 0);
+
 	UGameplayStatics::OpenLevel(world, FName(TEXT("/Game/Level/MainMap")), true, TEXT("listen"));
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][HOST 03] OpenLevel 호출 반환 / 리슨 성공 확정 아님 / 요청중: %d"),
+		room_entry_requested ? 1 : 0);
 
 	return true;
 }
+
 
 bool UQTGameInstance::join_room_by_ip(const FString& in_address)
 {
 	UWorld* world = GetWorld();
 	APlayerController* local_controller = GetFirstLocalPlayerController(world);
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][JOIN 01] 요청 진입 / World: %s / Map: %s / NetMode: %d / PC: %s / Local: %d / 요청중: %d / 입력주소: %s"),
+		*GetNameSafe(world),
+		world ? *world->GetMapName() : TEXT("None"),
+		world ? static_cast<int32>(world->GetNetMode()) : INDEX_NONE,
+		*GetNameSafe(local_controller),
+		IsValid(local_controller) && local_controller->IsLocalController() ? 1 : 0,
+		room_entry_requested ? 1 : 0,
+		*in_address);
 
 	if (!IsValid(world) || !IsValid(local_controller) || !local_controller->IsLocalController() || world->GetNetMode() != NM_Standalone)
 	{
@@ -273,10 +301,20 @@ bool UQTGameInstance::join_room_by_ip(const FString& in_address)
 	room_entry_requested = true;
 
 	UE_LOG(LogTemp, Log, TEXT("!! IP 참가 요청: %s"), *connect_address);
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][JOIN 02] ClientTravel 호출 직전 / 주소: %s / 요청중: %d"),
+		*connect_address,
+		room_entry_requested ? 1 : 0);
+
 	local_controller->ClientTravel(connect_address, TRAVEL_Absolute);
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][JOIN 03] ClientTravel 호출 반환 / 접속 성공 확정 아님 / 주소: %s"),
+		*connect_address);
 
 	return true;
 }
+
 
 bool UQTGameInstance::is_in_room() const
 {
@@ -304,6 +342,15 @@ void UQTGameInstance::clear_room_entry_request()
 
 void UQTGameInstance::handle_network_failure(UWorld* in_world, UNetDriver* in_net_driver, ENetworkFailure::Type in_failure_type, const FString& in_error_string)
 {
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][NET FAIL] Type: %d / Error: %s / EventWorld: %s / CurrentWorld: %s / NetDriver: %p / 요청중: %d"),
+		static_cast<int32>(in_failure_type),
+		*in_error_string,
+		*GetNameSafe(in_world),
+		*GetNameSafe(GetWorld()),
+		static_cast<void*>(in_net_driver),
+		room_entry_requested ? 1 : 0);
+
 	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
 	if (in_world && in_world != GetWorld())
 	{
@@ -318,6 +365,32 @@ void UQTGameInstance::handle_network_failure(UWorld* in_world, UNetDriver* in_ne
 	UE_LOG(LogTemp, Warning, TEXT("!! 방 접속 실패: %s"), *in_error_string);
 	clear_room_entry_request();
 }
+
+void UQTGameInstance::handle_travel_failure(UWorld* in_world, ETravelFailure::Type in_failure_type, const FString& in_error_string)
+{
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][TRAVEL FAIL] Type: %d / Error: %s / EventWorld: %s / CurrentWorld: %s / 요청중: %d"),
+		static_cast<int32>(in_failure_type),
+		*in_error_string,
+		*GetNameSafe(in_world),
+		*GetNameSafe(GetWorld()),
+		room_entry_requested ? 1 : 0);
+
+	/** 다른 PIE 월드에서 발생한 실패에는 이 GameInstance의 상태를 건드리지 않음 **/
+	if (in_world && in_world != GetWorld())
+	{
+		return;
+	}
+
+	if (!room_entry_requested)
+	{
+		return;
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("!! 방 이동 실패: %s"), *in_error_string);
+	clear_room_entry_request();
+}
+
 
 void UQTGameInstance::handle_travel_failure(UWorld* in_world, ETravelFailure::Type in_failure_type, const FString& in_error_string)
 {

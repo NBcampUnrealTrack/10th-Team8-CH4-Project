@@ -21,6 +21,14 @@ AQTGameMode::AQTGameMode()
 
 void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 {
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER LOGIN 01] PostLogin 진입 / Map: %s / PC: %s / NetMode: %d"),
+		GetWorld() ? *GetWorld()->GetMapName() : TEXT("None"),
+		*GetNameSafe(NewPlayer),
+		GetWorld() ? static_cast<int32>(GetWorld()->GetNetMode()) : INDEX_NONE);
+
+	
+	
 	Super::PostLogin(NewPlayer);
 	UE_LOG(LogTemp, Log, TEXT("!! 플레이어가 서버에 입장했습니다."));
 
@@ -35,6 +43,13 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 		UE_LOG(LogTemp, Warning, TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다."));
 		return;
 	}
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER LOGIN 02] Super::PostLogin 반환 / PC: %s / PlayerState: %s / Pawn: %s"),
+		*GetNameSafe(NewPlayer),
+		NewPlayer ? *GetNameSafe(NewPlayer->PlayerState) : TEXT("None"),
+		NewPlayer ? *GetNameSafe(NewPlayer->GetPawn()) : TEXT("None"));
+
 
 	/** 호스트 여부와 플레이어 아이디 **/
 	AQTPlayerState* qt_player_state = NewPlayer
@@ -274,7 +289,20 @@ bool AQTGameMode::register_reconnect_player(AQTPlayerState* in_player, const FSt
 
 void AQTGameMode::RestartPlayer(AController* NewPlayer)
 {
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER SPAWN 01] RestartPlayer 진입 / PC: %s / PawnBefore: %s / DefaultPawnClass: %s"),
+		*GetNameSafe(NewPlayer),
+		NewPlayer ? *GetNameSafe(NewPlayer->GetPawn()) : TEXT("None"),
+		*GetNameSafe(DefaultPawnClass));
+
+	
 	Super::RestartPlayer(NewPlayer);
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER SPAWN 02] Super::RestartPlayer 반환 / PC: %s / PawnAfter: %s"),
+		*GetNameSafe(NewPlayer),
+		NewPlayer ? *GetNameSafe(NewPlayer->GetPawn()) : TEXT("None"));	
+
 
 	/** PostLogin 당시 PlayerState가 준비되지 않았을 경우에도 닉네임을 반영함 **/
 	apply_local_nickname(NewPlayer);
