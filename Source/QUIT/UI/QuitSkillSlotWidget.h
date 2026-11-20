@@ -93,7 +93,8 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> NameText;
 
-	/** 상태 문장: "사용 가능" / "0.6초 뒤 사용 가능" / 잠김 이유. 없어도 된다. (WBP 안 이름: StatusText) */
+	/** 상태 문장: "사용 가능" / "0.6초 남음" / 잠김 이유. 없어도 된다. (WBP 안 이름: StatusText)
+	 *  칸 폭이 늘면 스킬 칸 묶음이 왼쪽으로 커져 분노 게이지를 덮으니, 칸의 다른 줄보다 길지 않게 쓴다. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> StatusText;
 
@@ -137,7 +138,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FLinearColor ReadyColor = FLinearColor(FColor(91, 227, 154));
 
-	/** "0.6초 뒤 사용 가능" 글자색 */
+	/** "0.6초 남음" 글자색 */
 	UPROPERTY(EditAnywhere, Category = "Quit|UI")
 	FLinearColor CooldownColor = FLinearColor(FColor(255, 194, 77));
 
