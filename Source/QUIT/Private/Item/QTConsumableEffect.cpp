@@ -28,7 +28,7 @@ bool UQTCoffeeEffect::apply(
 	}
 
 	/** 속도 배율은 커피 효과가, 지속 시간은 DA가 정함 **/
-	in_character->ApplySpeedBuff(1.3f, in_item->Duration);
+	in_character->ApplySpeedBuff(2.0f, in_item->Duration);
 	return true;
 }
 
