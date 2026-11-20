@@ -165,8 +165,13 @@ void UQuitSkillSlotWidget::ApplyState()
 		}
 		else
 		{
+			// 쿨타임 문장은 짧게("0.6초 남음") 쓴다.
+			// 스킬 칸 묶음(Area_Skill)은 오른쪽 아래에 붙어 내용 크기를 따라가서, 글자가 길어지면 왼쪽으로 커진다.
+			// 예전 "0.6초 뒤 사용 가능"은 구르기 칸의 다른 줄("사직서를 든 사람만")보다 길어서,
+			// 사직서를 든 동안(몸통 박치기 · 구르기 두 칸) 구르기를 쓰면 묶음이 분노 게이지를 덮었다.
+			// 남은 초는 동그라미 가운데에도 크게 보이니 문장은 짧아도 된다.
 			const FString Status = bCoolingDown
-				? FString::Printf(TEXT("%.1f초 뒤 사용 가능"), ShownSeconds)
+				? FString::Printf(TEXT("%.1f초 남음"), ShownSeconds)
 				: FString(TEXT("사용 가능"));
 			StatusText->SetText(FText::FromString(Status));
 			StatusText->SetColorAndOpacity(FSlateColor(bCoolingDown ? CooldownColor : ReadyColor));
