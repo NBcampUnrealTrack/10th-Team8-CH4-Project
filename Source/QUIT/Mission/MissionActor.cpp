@@ -51,20 +51,20 @@ void AMissionActor::BeginPlay()
 {
 	Super::BeginPlay();
 
-#if WITH_EDITOR
-	// 게임 실행 중 미션 상호작용 범위를 분홍색 구로 표시(임시 확인용)
-	DrawDebugSphere(
-		GetWorld(),
-		interactionSphere->GetComponentLocation(),
-		interactionSphere->GetScaledSphereRadius(),
-		8,
-		FColor(255, 105, 180),
-		true,
-		-1.0f,
-		0,
-		2.0f
-	);
-#endif
+//#if WITH_EDITOR
+//	// 게임 실행 중 미션 상호작용 범위를 분홍색 구로 표시(임시 확인용)
+//	DrawDebugSphere(
+//		GetWorld(),
+//		interactionSphere->GetComponentLocation(),
+//		interactionSphere->GetScaledSphereRadius(),
+//		8,
+//		FColor(255, 105, 180),
+//		true,
+//		-1.0f,
+//		0,
+//		2.0f
+//	);
+//#endif
 
 
 	// 미션 범위 진입 및 이탈 이벤트 연결

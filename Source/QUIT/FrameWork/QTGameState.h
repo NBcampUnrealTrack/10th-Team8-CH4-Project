@@ -130,7 +130,7 @@ public:
 	/** 서버 전용. 보유 중인 사직서를 떨어뜨려 보유자 해제 **/
 	void auth_set_letter_dropped();
 
-	/** 서버·클라에서 사직서 보유자를 조회함 **/
+	/** 서버/클라에서 사직서 보유자를 조회함 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Letter")
 	AQTPlayerState* get_letter_holder() const;
 
@@ -141,23 +141,23 @@ public:
 	void notify_quit_ready(AQTPlayerState* in_player);
 
 protected:
-	/** 서버·클라에서 매치 상태 변경을 알리고, 결과 준비 여부 **/
+	/** 서버/클라에서 매치 상태 변경을 알리고, 결과 준비 여부 **/
 	UFUNCTION()
 	void on_rep_match_phase();
 
-	/** 서버·클라에서 매치 결과 복제 후 종료 이벤트 발생 가능 여부 **/
+	/** 서버/클라에서 매치 결과 복제 후 종료 이벤트 발생 가능 여부 **/
 	UFUNCTION()
 	void on_rep_match_result();
 
-	/** 서버·클라에서 사직서 풀림 상태가 복제되면 알림 **/
+	/** 서버/클라에서 사직서 풀림 상태가 복제되면 알림 **/
 	UFUNCTION()
 	void on_rep_letter_released();
 
-	/** 서버·클라에서 사직서 보유자 복제 또는 서버 변경 후 이전·새 보유자를 알림 **/
+	/** 서버/클라에서 사직서 보유자 복제 또는 서버 변경 후 이전,새 보유자를 알림 **/
 	UFUNCTION()
 	void on_rep_letter_holder();
 
-	/** 서버·클라에서 종료 상태와 확정 결과가 모두 준비되면 한 번 노티 **/
+	/** 서버/클라에서 종료 상태와 확정 결과가 모두 준비되면 한 번 노티 **/
 	void try_broadcast_match_ended();
 
 	/** 서버가 변경, 클라이언트에 복제하는 매치 상태 **/
@@ -188,10 +188,10 @@ protected:
 	UPROPERTY(ReplicatedUsing = on_rep_letter_holder)
 	TObjectPtr<AQTPlayerState> letter_holder = nullptr;
 
-	/** 종료 이벤트를 현재 실행 중인 서버·클라에 이미 전달했는지 나타냄 **/
+	/** 종료 이벤트를 현재 실행 중인 서버/클라에 이미 전달했는지 나타냄 **/
 	bool match_ended_notified = false;
 
-	/** 서버·클라 로컬에서 이전에 알린 보유자를 기억하며 복제하지 않음 **/
+	/** 서버/클라 로컬에서 이전에 알린 보유자를 기억하며 복제하지 않음 **/
 	UPROPERTY(Transient)
 	TObjectPtr<AQTPlayerState> cached_letter_holder = nullptr;
 };

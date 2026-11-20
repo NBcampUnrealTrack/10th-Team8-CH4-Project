@@ -54,6 +54,16 @@ class QUIT_API AQTGameMode : public AGameModeBase
 public:
 	AQTGameMode();
 
+
+		/** 서버에 도착한 로그인 요청의 기존 판정 결과와 방 상태를 진단함. 입장 규칙은 변경하지 않음 **/
+	virtual void PreLogin(
+		const FString& Options,
+		const FString& Address,
+		const FUniqueNetIdRepl& UniqueId,
+		FString& ErrorMessage
+	) override;
+
+	
 	/** 플레이어 입장 후 현 인원과 매치 시작 조건을 확인 **/
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 

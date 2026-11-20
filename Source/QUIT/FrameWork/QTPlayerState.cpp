@@ -222,7 +222,7 @@ const FString& AQTPlayerState::auth_get_reconnect_id() const
 	return server_reconnect_id;
 }
 
-// 아이템·버프·사직서는 건드리지 않고 게이지 관련 값만 복원한다.
+// 아이템/버프/사직서는 건드리지 않고 게이지 관련 값만 복원한다.
 bool AQTPlayerState::auth_restore_reconnect_progress(int32 in_gauge, bool in_quit_ready, double in_quit_ready_time)
 {
 	if (!HasAuthority() || in_gauge < 0 || in_gauge > 100
@@ -530,19 +530,19 @@ FTransform AQTPlayerState::get_general_item_spawn_transform() const
 	return general_item_spawn_transform;
 }
 
-/** 서버·클라: 일반 아이템 재등장 대기 여부. 실제 값은 서버에서만 사용함 **/
+/** 서버/클라: 일반 아이템 재등장 대기 여부. 실제 값은 서버에서만 사용함 **/
 bool AQTPlayerState::is_general_item_drop_pending() const
 {
 	return general_item_drop_pending;
 }
 
-/** 서버·클라: 현재 일반 아이템 칸을 조회함 **/
+/** 서버/클라: 현재 일반 아이템 칸을 조회함 **/
 UItemDefinition* AQTPlayerState::get_general_item() const
 {
 	return general_item;
 }
 
-/** 서버·클라: 현재 미션 아이템 칸을 조회함 **/
+/** 서버/클라: 현재 미션 아이템 칸을 조회함 **/
 UItemDefinition* AQTPlayerState::get_mission_item() const
 {
 	return mission_item;

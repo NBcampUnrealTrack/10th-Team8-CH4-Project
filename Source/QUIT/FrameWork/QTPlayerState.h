@@ -14,7 +14,7 @@ class QUIT_API AQTPlayerState : public APlayerState
 	GENERATED_BODY()
 
 public:
-	/** 플레이어별 복제 속성(서버·클라) **/
+	/** 플레이어별 복제 속성(서버/클라) **/
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** 클라 로컬. 자기 PlayerState가 준비되면 로컬 닉네임을 서버에 전달함 **/
@@ -27,7 +27,7 @@ public:
 	UFUNCTION(BlueprintCallable, Server, Reliable, Category = "QT|Lobby")
 	void server_set_ready(bool in_ready);
 
-	/** 서버·클라: 이 플레이어의 준비 상태를 조회함 **/
+	/** 서버/클라: 이 플레이어의 준비 상태를 조회함 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Lobby")
 	bool is_ready() const;
 
@@ -67,7 +67,7 @@ public:
 	/** 서버 전용. 같은 매치에 재접속한 플레이어의 통계만 복원함 **/
 	bool auth_restore_match_stats(int32 in_missions_completed, int32 in_body_slam_attempts, int32 in_body_slam_hits, int32 in_boss_stuns_received);
 
-	/** 서버·클라: 결과 생성용 통계 조회 **/
+	/** 서버/클라: 결과 생성용 통계 조회 **/
 	UFUNCTION(BlueprintPure, Category = "QT|Result")
 	int32 get_missions_completed() const;
 

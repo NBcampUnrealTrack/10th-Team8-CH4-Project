@@ -19,8 +19,67 @@ AQTGameMode::AQTGameMode()
 	PlayerStateClass = AQTPlayerState::StaticClass();
 }
 
+
+void AQTGameMode::PreLogin(
+	const FString& Options,
+	const FString& Address,
+	const FUniqueNetIdRepl& UniqueId,
+	FString& ErrorMessage
+)
+{
+	AQTGameState* qt_game_state = GetGameState<AQTGameState>();
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER PRELOGIN 01] 로그인 요청 도착 / Map: %s / Address: %s / 현재 인원: %d / 매치 상태: %d / 최소 시작 인원: %d"),
+		GetWorld() ? *GetWorld()->GetMapName() : TEXT("None"),
+		*Address,
+		IsValid(qt_game_state) ? qt_game_state->PlayerArray.Num() : INDEX_NONE,
+		IsValid(qt_game_state)
+			? static_cast<int32>(qt_game_state->get_match_phase())
+			: INDEX_NONE,
+		min_players_to_start);
+
+	// 기존 엔진/상위 GameMode의 로그인 판정은 그대로 실행한다.
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER PRELOGIN 02] 기존 로그인 판정 / 결과: %s / 사유: %s / 현재 인원: %d / 매치 상태: %d"),
+		ErrorMessage.IsEmpty() ? TEXT("통과") : TEXT("거부"),
+		ErrorMessage.IsEmpty() ? TEXT("없음") : *ErrorMessage,
+		IsValid(qt_game_state) ? qt_game_state->PlayerArray.Num() : INDEX_NONE,
+		IsValid(qt_game_state)
+			? static_cast<int32>(qt_game_state->get_match_phase())
+			: INDEX_NONE);
+
+	if (IsValid(qt_game_state))
+	{
+		if (qt_game_state->get_match_phase() == EQTMatchPhase::Playing)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [방진단][SERVER STATUS] 게임 진행 중인 방 / 현재 인원: %d"),
+				qt_game_state->PlayerArray.Num());
+		}
+		else if (qt_game_state->get_match_phase() == EQTMatchPhase::Ended)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [방진단][SERVER STATUS] 종료된 매치 상태의 방 / 현재 인원: %d"),
+				qt_game_state->PlayerArray.Num());
+		}
+	}
+}
+
+
+
 void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 {
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER LOGIN 01] PostLogin 진입 / Map: %s / PC: %s / NetMode: %d"),
+		GetWorld() ? *GetWorld()->GetMapName() : TEXT("None"),
+		*GetNameSafe(NewPlayer),
+		GetWorld() ? static_cast<int32>(GetWorld()->GetNetMode()) : INDEX_NONE);
+
+	
+	
 	Super::PostLogin(NewPlayer);
 	UE_LOG(LogTemp, Log, TEXT("!! 플레이어가 서버에 입장했습니다."));
 
@@ -35,6 +94,13 @@ void AQTGameMode::PostLogin(APlayerController* NewPlayer)
 		UE_LOG(LogTemp, Warning, TEXT("!! GameState를 찾지 못해 입장 인원을 확인할 수 없습니다."));
 		return;
 	}
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER LOGIN 02] Super::PostLogin 반환 / PC: %s / PlayerState: %s / Pawn: %s"),
+		*GetNameSafe(NewPlayer),
+		NewPlayer ? *GetNameSafe(NewPlayer->PlayerState) : TEXT("None"),
+		NewPlayer ? *GetNameSafe(NewPlayer->GetPawn()) : TEXT("None"));
+
 
 	/** 호스트 여부와 플레이어 아이디 **/
 	AQTPlayerState* qt_player_state = NewPlayer
@@ -274,7 +340,20 @@ bool AQTGameMode::register_reconnect_player(AQTPlayerState* in_player, const FSt
 
 void AQTGameMode::RestartPlayer(AController* NewPlayer)
 {
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER SPAWN 01] RestartPlayer 진입 / PC: %s / PawnBefore: %s / DefaultPawnClass: %s"),
+		*GetNameSafe(NewPlayer),
+		NewPlayer ? *GetNameSafe(NewPlayer->GetPawn()) : TEXT("None"),
+		*GetNameSafe(DefaultPawnClass));
+
+	
 	Super::RestartPlayer(NewPlayer);
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][SERVER SPAWN 02] Super::RestartPlayer 반환 / PC: %s / PawnAfter: %s"),
+		*GetNameSafe(NewPlayer),
+		NewPlayer ? *GetNameSafe(NewPlayer->GetPawn()) : TEXT("None"));	
+
 
 	/** PostLogin 당시 PlayerState가 준비되지 않았을 경우에도 닉네임을 반영함 **/
 	apply_local_nickname(NewPlayer);
