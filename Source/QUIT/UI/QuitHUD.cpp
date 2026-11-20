@@ -697,6 +697,13 @@ void AQuitHUD::HandleResultLeaveClicked()
 {
 	UWorld* World = GetWorld();
 	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][HUD RESULT LEAVE] 호출 / World: %s / Phase: %d / MenuLevelValid: %d"),
+		*GetNameSafe(World),
+		GameState ? static_cast<int32>(GameState->get_match_phase()) : INDEX_NONE,
+		MainMenuLevel.IsNull() ? 0 : 1);
+
 	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::Ended || MainMenuLevel.IsNull())
 	{
 		return;
@@ -712,7 +719,6 @@ void AQuitHUD::HandleResultLeaveClicked()
 	// 클라이언트는 방에서 나가고, 방장이 누르면 리슨 서버 월드를 떠난다.
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
-
 
 FText AQuitHUD::MakeRoomName(const AQTGameState* GameState) const
 {
@@ -760,6 +766,7 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 	{
 		return;
 	}
+
 	const APlayerState* MyPlayerState = PC->GetPlayerState<APlayerState>();
 
 	// 참가자: 이름 · 자리 번호 · 자리 색은 사원증 · 순위 · 명찰과 같은 규칙
@@ -767,11 +774,22 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 	Info.RoomName = MakeRoomName(GameState);
 	Info.MaxPlayers = LobbyMaxPlayers;
 
-	// 손님은 접속 직후 방장 정보가 오기 전까지(방 이름이 빔) 로비를 그리지 않고 기다린다. (보통 1초 안)
-	// 이때 그리면 방 이름 · 인원이 "내 이름의 방 1 / 4"로 틀리게 나오고, 환영 소식도 틀린 방 이름으로 남는다.
+	// 클라이언트에서 방장 PlayerState가 아직 복제되지 않았더라도
+	// 로비 화면 자체는 먼저 띄운다. 실제 방장 이름이 오면 다음 갱신에서 바뀐다.
+	const FText WaitingForHostName =
+		FText::FromString(TEXT("방장 정보 확인 중…"));
+
 	if (Info.RoomName.IsEmpty() && GetNetMode() == NM_Client)
 	{
-		return;
+		Info.RoomName = WaitingForHostName;
+
+		// 처음 로비를 열 때만 기록한다. RefreshInterval마다 반복 출력하지 않는다.
+		if (!bLobbyOpened)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [로비진단][CLIENT WAIT HOST] 방장 정보 미도착 / 로비는 먼저 표시 / PlayerArray: %d"),
+				GameState->PlayerArray.Num());
+		}
 	}
 
 	TArray<int32> PlayerIds;   // Info.Players와 같은 순서. 로비 소식에서 사람을 구별하는 데 쓴다.
@@ -787,7 +805,7 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 		Player.SeatNumber = GetSeatNumber(GameState, PlayerState);
 		Player.SeatColor = GetSeatColor(Player.SeatNumber);
 		Player.bIsMe = (PlayerState == MyPlayerState);
-		Player.bIsHost = (Player.SeatNumber == 1);   // 방장 = 맵을 연 사람 = PlayerId가 제일 작은 사람 = 1번 자리 (방 이름과 같은 규칙)
+		Player.bIsHost = (Player.SeatNumber == 1);
 		Player.bReady = IsPlayerReady(PlayerState);
 
 		Info.Players.Add(Player);
@@ -798,11 +816,16 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 	const int32 PlayerCount = Info.Players.Num();
 	const double Now = World->GetTimeSeconds();
 
-	// 처음 열 때: 환영 한 줄 (방장을 아직 못 찾았으면 "방에 들어왔어요")
+	// 처음 열 때: 환영 한 줄
 	if (!bLobbyOpened)
 	{
-		const FText RoomText = Info.RoomName.IsEmpty() ? FText::FromString(TEXT("방")) : Info.RoomName;
-		HUDWidget->AddLobbyNotice(FText::Format(LobbyWelcomeFormat, RoomText));
+		const FText RoomText =
+			Info.RoomName.IsEmpty()
+			? FText::FromString(TEXT("방"))
+			: Info.RoomName;
+
+		HUDWidget->AddLobbyNotice(
+			FText::Format(LobbyWelcomeFormat, RoomText));
 	}
 
 	for (int32 Index = 0; Index < PlayerCount; ++Index)
@@ -810,7 +833,8 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 		const FQuitLobbyPlayer& Player = Info.Players[Index];
 		FQuitLobbyMember* Member = LobbyMembers.Find(PlayerIds[Index]);
 
-		// 처음 보는 사람: 기억만 해 둔다. 로비를 열 때부터 있던 사람(나 포함)은 "들어왔어요"를 띄우지 않는다.
+		// 처음 보는 사람: 기억만 해 둔다. 로비를 열 때부터 있던 사람
+		// (나 포함)은 "들어왔어요"를 띄우지 않는다.
 		if (!Member)
 		{
 			FQuitLobbyMember& NewMember = LobbyMembers.Add(PlayerIds[Index]);
@@ -821,21 +845,32 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 			continue;
 		}
 
-		// 이름이 "PC-…"에서 닉네임으로 바뀌면 따라간다. (나갔을 때 마지막 이름으로 알리려고)
+		// 이름이 "PC-…"에서 닉네임으로 바뀌면 따라간다.
 		Member->Name = Player.PlayerName;
 
-		// 들어온 지 LobbyJoinNoticeDelay초가 지나면 "들어왔어요" (그사이 이름이 닉네임으로 바뀌어 있다)
-		if (!Member->bJoinAnnounced && Now - Member->JoinTime >= LobbyJoinNoticeDelay)
+		// 들어온 지 LobbyJoinNoticeDelay초가 지나면 "들어왔어요"
+		if (!Member->bJoinAnnounced
+			&& Now - Member->JoinTime >= LobbyJoinNoticeDelay)
 		{
 			Member->bJoinAnnounced = true;
-			HUDWidget->AddLobbyNotice(FText::Format(LobbyJoinedFormat, Player.PlayerName, PlayerCount, LobbyMaxPlayers));
+
+			HUDWidget->AddLobbyNotice(
+				FText::Format(
+					LobbyJoinedFormat,
+					Player.PlayerName,
+					PlayerCount,
+					LobbyMaxPlayers));
 		}
 
 		// 준비 상태가 바뀌었으면
 		if (Member->bReady != Player.bReady)
 		{
 			Member->bReady = Player.bReady;
-			HUDWidget->AddLobbyNotice(FText::Format(Player.bReady ? LobbyReadyFormat : LobbyUnreadyFormat, Player.PlayerName));
+
+			HUDWidget->AddLobbyNotice(
+				FText::Format(
+					Player.bReady ? LobbyReadyFormat : LobbyUnreadyFormat,
+					Player.PlayerName));
 		}
 	}
 
@@ -847,38 +882,67 @@ void AQuitHUD::RefreshLobby(const AQTGameState* GameState)
 			continue;
 		}
 
-		// "들어왔어요"를 띄운 사람만 나갔다고 알린다. (들어오자마자 나가면 둘 다 조용히)
+		// "들어왔어요"를 띄운 사람만 나갔다고 알린다.
 		if (It.Value().bJoinAnnounced)
 		{
-			HUDWidget->AddLobbyNotice(FText::Format(LobbyLeftFormat, It.Value().Name, PlayerCount, LobbyMaxPlayers));
+			HUDWidget->AddLobbyNotice(
+				FText::Format(
+					LobbyLeftFormat,
+					It.Value().Name,
+					PlayerCount,
+					LobbyMaxPlayers));
 		}
+
 		It.RemoveCurrent();
 	}
 
 	bLobbyOpened = true;
 
 	// 카드는 자리 순서대로
-	Info.Players.Sort([](const FQuitLobbyPlayer& A, const FQuitLobbyPlayer& B)
-	{
-		return A.SeatNumber < B.SeatNumber;
-	});
+	Info.Players.Sort(
+		[](const FQuitLobbyPlayer& A, const FQuitLobbyPlayer& B)
+		{
+			return A.SeatNumber < B.SeatNumber;
+		});
 
-	// 처음이거나 바뀌었을 때만 다시 그린다. (처음 부를 때 로비가 뜨고 UI 조작 모드로 바뀐다)
-	if (!HUDWidget->IsLobbyShown() || !IsSameLobby(Info, LastLobbyInfo))
+	const bool bWasLobbyShown = HUDWidget->IsLobbyShown();
+	const bool bLobbyChanged = !IsSameLobby(Info, LastLobbyInfo);
+
+	// 처음이거나 바뀌었을 때만 다시 그린다.
+	if (!bWasLobbyShown || bLobbyChanged)
 	{
+		if (!bWasLobbyShown)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [로비진단][SHOW REQUEST] 로비 표시 요청 / NetMode: %d / 방 이름: %s / 표시 인원: %d"),
+				static_cast<int32>(GetNetMode()),
+				*Info.RoomName.ToString(),
+				Info.Players.Num());
+		}
+		else if (LastLobbyInfo.RoomName.EqualTo(WaitingForHostName)
+			&& !Info.RoomName.EqualTo(WaitingForHostName))
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [로비진단][HOST NAME ARRIVED] 방 이름 갱신: %s"),
+				*Info.RoomName.ToString());
+		}
+
 		LastLobbyInfo = Info;
 		HUDWidget->ShowLobby(Info);
 	}
 
-	// 채팅 칸: 내 채팅 컴포넌트가 와 있어야 보낼 수 있다. (방장은 바로, 손님은 접속하고 잠깐 뒤에 복제돼 온다)
-	// 오기 전에는 꺼 두고, 오면 켠다. 바뀔 때만 위젯에 알린다.
-	const bool bChatReady = bEnableLobbyChat && UQuitChatComponent::FindLocal(PC) != nullptr;
+	// 채팅 칸: 내 채팅 컴포넌트가 와 있어야 보낼 수 있다.
+	const bool bChatReady =
+		bEnableLobbyChat
+		&& UQuitChatComponent::FindLocal(PC) != nullptr;
+
 	if (bChatReady != bLobbyChatReady)
 	{
 		bLobbyChatReady = bChatReady;
 		HUDWidget->SetLobbyChatEnabled(bChatReady);
 	}
 }
+
 
 void AQuitHUD::ResetLobby()
 {
@@ -942,16 +1006,21 @@ void AQuitHUD::HandleLobbyReadyClicked()
 
 void AQuitHUD::HandleLobbyLeaveClicked()
 {
-	// 진짜 로비(경기 시작 전)일 때만 메뉴로 간다. (테스트 맵에서 미리보기로 띄운 로비는 아무것도 안 함)
 	const UWorld* World = GetWorld();
 	const AQTGameState* GameState = World ? World->GetGameState<AQTGameState>() : nullptr;
+
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][HUD LOBBY LEAVE] 호출 / World: %s / Phase: %d / MenuLevelValid: %d"),
+		*GetNameSafe(World),
+		GameState ? static_cast<int32>(GameState->get_match_phase()) : INDEX_NONE,
+		MainMenuLevel.IsNull() ? 0 : 1);
+
+	// 진짜 로비(경기 시작 전)일 때만 메뉴로 간다.
 	if (!GameState || GameState->get_match_phase() != EQTMatchPhase::WaitingToStart || MainMenuLevel.IsNull())
 	{
 		return;
 	}
 
-	// 메인 메뉴 맵을 연다. 클라이언트는 방에서 나가고,
-	// 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
 
@@ -1038,14 +1107,18 @@ void AQuitHUD::HandleMenuPressed()
 
 void AQuitHUD::HandleMenuLeaveClicked()
 {
+	UE_LOG(LogTemp, Warning,
+		TEXT("!! [방진단][HUD ESC LEAVE] 호출 / World: %s / MenuLevelValid: %d"),
+		*GetNameSafe(GetWorld()),
+		MainMenuLevel.IsNull() ? 0 : 1);
+
 	if (MainMenuLevel.IsNull())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("AQuitHUD: MainMenuLevel is empty. Set it in BP_QuitHUD."));
 		return;
 	}
 
-	// 메인 메뉴 맵을 연다. 결과 화면 · 로비와 달리 언제든(테스트 맵에서도) 나갈 수 있다.
-	// 클라이언트는 방에서 나가고, 방장이 누르면 방(리슨 서버)이 닫혀서 다른 사람은 접속이 끊긴 뒤 기본 맵(Project Settings의 Game Default Map)으로 간다.
+	// 메인 메뉴 맵을 연다. 결과 화면 · 로비와 달리 언제든 나갈 수 있다.
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, MainMenuLevel);
 }
 

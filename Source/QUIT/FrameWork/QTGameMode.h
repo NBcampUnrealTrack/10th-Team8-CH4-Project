@@ -115,6 +115,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "1"))
 	int32 min_players_to_start = 4;
 
+	/** 방에 동시에 참가할 수 있는 최대 인원. 시작 최소 인원과 별개 **/
+	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "1"))
+	int32 max_players_in_room = 4;
+
+
 	/** 매치 시작 대기 시간 **/
 	UPROPERTY(EditDefaultsOnly, Category = "QT|Settings", meta = (ClampMin = "0.01"))
 	float start_delay = 3.0f;

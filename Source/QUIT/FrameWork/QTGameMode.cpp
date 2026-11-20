@@ -51,6 +51,42 @@ void AQTGameMode::PreLogin(
 			? static_cast<int32>(qt_game_state->get_match_phase())
 			: INDEX_NONE);
 
+	// 상위 GameMode가 이미 거부했다면 그 사유를 덮어쓰지 않는다.
+	// PlayerArray의 현재 실제 플레이어 수를 기준으로 빈자리가 있을 때만 입장시킨다.
+	// WaitingToStart와 Playing 모두 동일하게 적용한다.
+	if (ErrorMessage.IsEmpty() && IsValid(qt_game_state))
+	{
+		int32 human_player_count = 0;
+
+		for (const APlayerState* player_state : qt_game_state->PlayerArray)
+		{
+			if (IsValid(player_state) && !player_state->IsABot())
+			{
+				++human_player_count;
+			}
+		}
+
+		if (human_player_count >= max_players_in_room)
+		{
+			ErrorMessage = TEXT("QUIT_ROOM_FULL");
+
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [방진단][SERVER REJECT FULL] 방 인원 초과 / 현재: %d / 최대: %d / Address: %s"),
+				human_player_count,
+				max_players_in_room,
+				*Address);
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("!! [방진단][SERVER SLOT AVAILABLE] 입장 가능 / 현재: %d / 최대: %d / 상태: %d"),
+				human_player_count,
+				max_players_in_room,
+				static_cast<int32>(qt_game_state->get_match_phase()));
+		}
+	}
+
+
 	if (IsValid(qt_game_state))
 	{
 		if (qt_game_state->get_match_phase() == EQTMatchPhase::Playing)
