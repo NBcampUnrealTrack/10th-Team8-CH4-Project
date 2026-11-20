@@ -339,6 +339,7 @@ void AQUITCharacter::HandleBodySlamPressed()
 }
 
 /** 서버: 몸통 박치기 */
+/** 서버: 몸통 박치기 */
 void AQUITCharacter::Server_BodySlam_Implementation()
 {
 	if (!CanBodySlam()) return;
@@ -347,6 +348,13 @@ void AQUITCharacter::Server_BodySlam_Implementation()
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Now - ServerLastBodySlamTime < BodySlamCooldown - 0.1f) return;
 	ServerLastBodySlamTime = Now;
+
+	// 결과 화면 통계: 여기까지 왔으면 실제로 나가는 박치기라서 시도 1번으로 센다.
+	// PlayerState는 맞힌 횟수가 시도 횟수를 넘지 못하게 막아서, 이게 없으면 맞힌 횟수가 계속 0이다.
+	if (AQTPlayerState* MyPlayerState = GetPlayerState<AQTPlayerState>())
+	{
+		MyPlayerState->auth_record_body_slam_attempt();
+	}
 
 	Dash(GetActorForwardVector(), BodySlamDashSpeed, BodySlamDashTime);
 	Multicast_PlayMontage(BodySlamMontage);
